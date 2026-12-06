@@ -1,0 +1,71 @@
+{
+  "name": "qwen-subagent",
+  "version": "0.1.0",
+  "description": "Run Qwen Code as multi-turn Claude Code subagents behind one MCP tool (qwen_run).",
+  "author": {
+    "name": "Dennis Alexis Valin Dittrich"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/davdittrich/qwen-subagent",
+  "repository": "https://github.com/davdittrich/qwen-subagent",
+  "keywords": [
+    "qwen",
+    "qwen-code",
+    "subagent",
+    "mcp",
+    "acp",
+    "claude-code",
+    "claude-code-plugin"
+  ],
+  "skills": [
+    "./skills/qwen-subagent"
+  ],
+  "mcpServers": {
+    "qwen-subagent": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/server.cjs"
+      ],
+      "env": {
+        "QWEN_SUBAGENT_CFG_ACP_CMD": "${user_config.acp_cmd}",
+        "QWEN_SUBAGENT_CFG_REVIEW_SKILL": "${user_config.review_skill}",
+        "QWEN_SUBAGENT_CFG_CANCEL_GRACE_MS": "${user_config.cancel_grace_ms}",
+        "QWEN_SUBAGENT_CFG_LOG_FILE": "${user_config.log_file}",
+        "QWEN_SUBAGENT_CFG_ALLOW_EXEC": "${user_config.allow_exec}",
+        "QWEN_CODE_SYSTEM_SETTINGS_PATH": "${CLAUDE_PLUGIN_ROOT}/qwen-settings.json"
+      }
+    }
+  },
+  "userConfig": {
+    "review_skill": {
+      "type": "string",
+      "title": "Default review skill",
+      "description": "Qwen skill used on review turns that pass no skill. Empty or inherit: use QWEN_SUBAGENT_REVIEW_SKILL, else none.",
+      "default": ""
+    },
+    "cancel_grace_ms": {
+      "type": "string",
+      "title": "Cancel grace (ms)",
+      "description": "Milliseconds to wait for a cancelled turn before the child is retired. Empty or inherit: use QWEN_SUBAGENT_CANCEL_GRACE_MS, else 5000.",
+      "default": ""
+    },
+    "log_file": {
+      "type": "string",
+      "title": "Lifecycle log file",
+      "description": "Path of a JSONL event log. Empty or inherit: use QWEN_SUBAGENT_LOG_FILE, else no log.",
+      "default": ""
+    },
+    "acp_cmd": {
+      "type": "string",
+      "title": "ACP command override",
+      "description": "JSON array: the command that starts the Qwen ACP child. Empty or inherit: use QWEN_SUBAGENT_ACP_CMD, else the default argv in README.md.",
+      "default": ""
+    },
+    "allow_exec": {
+      "type": "string",
+      "title": "Allow shell commands",
+      "description": "Set to true to let Qwen run shell commands in read-write sessions. Off by default: Qwen has no OS sandbox here.",
+      "default": ""
+    }
+  }
+}

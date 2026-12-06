@@ -1,0 +1,20 @@
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Dev and tooling artefacts, never published
+node_modules/
+.beads/
+.beads.gate.lock
+.agents/
+.codex/
+.cursor/
+.claude/
+CLAUDE.md
+AGENTS.md
+.serena/
+.rumdl_cache/

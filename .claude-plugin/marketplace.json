@@ -1,0 +1,14 @@
+{
+  "name": "qwen-subagent",
+  "description": "Qwen Code subagents for Claude Code",
+  "owner": {
+    "name": "Dennis Alexis Valin Dittrich"
+  },
+  "plugins": [
+    {
+      "name": "qwen-subagent",
+      "source": "./",
+      "description": "Run Qwen Code as multi-turn Claude Code subagents behind one MCP tool (qwen_run)."
+    }
+  ]
+}

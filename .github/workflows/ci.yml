@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run ci
+      # The committed bundle must equal a fresh build.
+      - run: git diff --exit-code dist/server.cjs
+      - uses: rvben/rumdl@v0
+        with:
+          path: .
+      # Each gate below runs a positive control first, so a broken pattern cannot pass silently.
+      - name: Grep gate (agy names must not ship)
+        run: |
+          pat='\bagy\b|gemini|antigravity|bwrap|autofs|hydrogen|neon|carbon|orchestrator'
+          tmp=$(mktemp)
+          echo hydrogen > "$tmp"
+          grep -q -i -E "$pat" "$tmp" || { echo "positive control failed"; exit 1; }
+          rm -f "$tmp"
+          if grep -R -n -i -E "$pat" src package.json .claude-plugin commands skills; then
+            exit 1
+          fi
+      - name: Secrets scan
+        run: |
+          pat='\bsk-[A-Za-z0-9_-]{8,}|Bearer [A-Za-z0-9._-]{20,}'
+          tmp=$(mktemp)
+          printf 'sk-%s\n' abcdefgh12 > "$tmp"
+          grep -q -E "$pat" "$tmp" || { echo "positive control failed"; exit 1; }
+          rm -f "$tmp"
+          if grep -R -n -E "$pat" tests/fixtures; then
+            exit 1
+          fi
+      - name: Privacy check
+        run: |
+          tmp=$(mktemp)
+          # Home paths, e-mail addresses and API key values in fixtures.
+          pe='/home/|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}|OPENAI_API_KEY=[^[:space:]"]+'
+          printf '%s\n' 'OPENAI_API_KEY=abc' 'a@example.com' > "$tmp"
+          grep -q -E "$pe" "$tmp" || { echo "key control failed"; exit 1; }
+          echo '/home/x' > "$tmp"
+          grep -q -E "$pe" "$tmp" || { echo "path control failed"; exit 1; }
+          if grep -R -n -E "$pe" tests/fixtures; then exit 1; fi
+          # Paths split across message chunks: join each fixture's chunk text first.
+          joined() {
+            for f in "$@"; do
+              jq -j 'select(.params.update.sessionUpdate? == "agent_message_chunk") | .params.update.content.text' "$f"
+              echo
+            done
+          }
+          printf '%s\n%s\n' '{"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"/ho"}}}}' '{"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"me/x"}}}}' > "$tmp"
+          joined "$tmp" | grep -q '/home/' || { echo "split-path control failed"; exit 1; }
+          rm -f "$tmp"
+          if joined tests/fixtures/*.ndjson | grep -n '/home/'; then exit 1; fi
+      - name: Validate Claude plugin
+        run: |
+          if command -v claude >/dev/null 2>&1; then
+            claude plugin validate . --strict
+          else
+            echo "claude CLI not installed; skipping plugin validate"
+          fi
