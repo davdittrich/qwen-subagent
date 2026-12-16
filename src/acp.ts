@@ -127,6 +127,7 @@ interface ActiveTurnState {
   toolCallsMap: Map<string, ToolCallSummary>;
   toolErrorsMap: Map<string, { tool: string; error: string }>;
   toolNames: Map<string, string>;
+  refused: Set<string>;
   toolCallsCount: number;
   usage: Record<string, unknown> | null;
   // Index in responseChunks where the text after the last tool_call starts: the final message (Qwen chunks have no messageId).
@@ -506,7 +507,7 @@ class ChildConn {
     const p = (params && typeof params === "object" ? params : {}) as {
       sessionId?: unknown;
       options?: unknown;
-      toolCall?: { kind?: unknown; locations?: unknown };
+      toolCall?: { kind?: unknown; locations?: unknown; _meta?: { toolName?: unknown } };
     };
     const options = (Array.isArray(p.options) ? p.options : []).filter(
       (o): o is PermissionOption =>
@@ -517,7 +518,13 @@ class ChildConn {
       ...(turn?.policy ?? { sessionMode: "read-only" as const, allowExec: false, denyExec: true }),
       editInside: turn !== undefined && editInsideCwd(p.toolCall?.locations, turn.cwd),
     };
-    return permissionDecision(typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "", options, policy);
+    const kind = typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "";
+    const outcome = permissionDecision(kind, options, policy);
+    const allowed = outcome.outcome === "selected" && options.some((o) => o.optionId === outcome.optionId && o.kind === "allow_once");
+    const toolName = p.toolCall?._meta?.toolName;
+    // Never the title: for a shell request it holds the command.
+    if (!allowed) turn?.refused.add(typeof toolName === "string" ? toolName : kind || "unknown");
+    return outcome;
   }
 
   request(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -980,6 +987,11 @@ export class AcpRunner {
     let callerRegistered = false;
     let waitingOnPreReadyAbort = false;
     let stderrOffset = 0;
+    const reportOf = (turn: ActiveTurnState): TurnReport =>
+      turnReport(
+        { toolCalls: turn.toolCallsMap.values(), toolErrors: turn.toolErrorsMap.values(), refused: turn.refused },
+        req.verbose,
+      );
     let turnState: ActiveTurnState | null = null;
     let promptInFlight = false;
     let currentPhase: "session_setup" | "session_load" | "prompt" = "session_setup";
@@ -1240,6 +1252,7 @@ export class AcpRunner {
         toolCallsMap: new Map(),
         toolErrorsMap: new Map(),
         toolNames: new Map(),
+        refused: new Set(),
         toolCallsCount: 0,
         usage: null,
         finalFrom: 0,
@@ -1290,13 +1303,7 @@ export class AcpRunner {
       const usage = turnState.usage;
 
       const response = turnState.responseChunks.map((c) => c.text).join("");
-      const report = turnReport(
-        {
-          toolCalls: turnState.toolCallsMap.values(),
-          toolErrors: turnState.toolErrorsMap.values(),
-        },
-        req.verbose,
-      );
+      const report = reportOf(turnState);
       const check = req.json ? checkJsonReply(finalMessageText(turnState.responseChunks.slice(turnState.finalFrom)), req.json.validate) : null;
       const duration_ms = Date.now() - startTime;
 
@@ -1322,7 +1329,7 @@ export class AcpRunner {
         duration_ms,
         stop_reason: stopReason,
       };
-      if (cfgRes.warning) data.warnings = [cfgRes.warning];
+      if (cfgRes.warning) data.warnings = [cfgRes.warning, ...(report.warnings ?? [])];
       if (check) data.structured_output = check.value;
       return { ok: true, data };
     } catch (err) {
@@ -1403,6 +1410,7 @@ export class AcpRunner {
           sid,
           null,
           startTime,
+          turnState ? reportOf(turnState) : {},
         );
         const partialText = turnState?.responseChunks.map((c) => c.text).join("") ?? "";
         if (timedOut && !replyOverflowed && partialText && !failed.ok) {
@@ -1439,6 +1447,7 @@ export class AcpRunner {
         finalSid,
         null,
         startTime,
+        turnState ? reportOf(turnState) : {},
       );
     } finally {
       if (timeoutTimer) clearTimeout(timeoutTimer);

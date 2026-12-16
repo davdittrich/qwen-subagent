@@ -136,6 +136,19 @@ The server answers every permission request by session mode:
 - A request from outside any running turn gets the strictest policy.
 - Any other server request gets error -32601.
 
+A turn with a refused request names the tool in `warnings`, on success and on
+error. Qwen can treat a refusal as a cancel and end its turn early.
+
+MCP tools exist only with an `ACP_CMD` override without `--safe-mode`. To trust
+one there, add a
+[`permissions.allow`](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/)
+rule (`mcp__server__tool`) to your Qwen settings. Qwen then runs it without
+asking, in every session mode, so this server cannot guard it.
+
+The plugin sets `QWEN_CODE_SYSTEM_SETTINGS_PATH`, which replaces the system
+settings file (on Linux `/etc/qwen-code/settings.json`). Rules in that file do
+not apply.
+
 Plan mode alone does not stop shell writes. In one probe, Qwen asked before it
 ran an `awk` command, and an approving client let it create a file. The
 server rejects `execute` in read-only sessions for that reason. Qwen runs plain

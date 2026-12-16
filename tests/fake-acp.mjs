@@ -482,6 +482,17 @@ rl.on("line", async (line) => {
     chunk(`perm=${JSON.stringify(res?.outcome)} `);
   }
 
+  // [PERM_TOOL:<name> <json rawInput>]: ask as an MCP tool does (kind "other", no locations) and report the outcome.
+  const mcp = promptText.match(/\[PERM_TOOL:(\S+) (\{.*\})\]/);
+  if (mcp) {
+    const res = await sendInboundRequest("session/request_permission", {
+      sessionId: sid,
+      options: OPTIONS_BY_KIND.other,
+      toolCall: { toolCallId: "tc-mcp", status: "pending", title: mcp[1], content: [], locations: [], kind: "other", rawInput: JSON.parse(mcp[2]), _meta: { toolName: mcp[1] } },
+    });
+    chunk(`perm=${JSON.stringify(res?.outcome)} `);
+  }
+
   // [TOOL_WRITE] [TOOL_EXEC] [TOOL_AGENT]: the fake agent calls that tool; the reply tells what happened.
   for (const [marker, which] of [["[TOOL_WRITE]", "write"], ["[TOOL_EXEC]", "exec"], ["[TOOL_AGENT]", "agent"]]) {
     if (has(marker)) chunk(`${which}=${await runTool(sid, session, which, has("[NO_REJECT_OPTION]"), promptText)} `);

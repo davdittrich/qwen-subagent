@@ -36662,7 +36662,7 @@ var import_node_path2 = __toESM(require("node:path"), 1);
 // package.json
 var package_default = {
   name: "qwen-subagent",
-  version: "0.1.0",
+  version: "0.1.1",
   description: "Run Qwen Code as a multi-turn Claude Code subagent behind one MCP tool (qwen_run).",
   repository: "github:davdittrich/qwen-subagent",
   license: "MIT",
@@ -36924,11 +36924,18 @@ function summarizeToolErrors(failures) {
   }
   return [...byKey.values()];
 }
+function refusalWarning(names) {
+  const shown = names.slice(0, 10).map((n) => redactSecrets(n).slice(0, 100)).join(", ");
+  const more = names.length > 10 ? ` +${names.length - 10} more` : "";
+  return `Refused a permission request for: ${shown}${more}. Qwen may have skipped that call or ended its turn early.`;
+}
 function turnReport(turn, verbose) {
   const report = {};
   if (verbose) report.tool_calls = Array.from(turn.toolCalls);
   const toolErrors = summarizeToolErrors(turn.toolErrors);
   if (toolErrors.length > 0) report.tool_errors = toolErrors;
+  const refused = Array.from(turn.refused ?? []);
+  if (refused.length > 0) report.warnings = [refusalWarning(refused)];
   return report;
 }
 function parseCancelGraceMs(raw) {
@@ -37434,7 +37441,12 @@ var ChildConn = class {
       ...turn?.policy ?? { sessionMode: "read-only", allowExec: false, denyExec: true },
       editInside: turn !== void 0 && editInsideCwd(p.toolCall?.locations, turn.cwd)
     };
-    return permissionDecision(typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "", options, policy);
+    const kind = typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "";
+    const outcome = permissionDecision(kind, options, policy);
+    const allowed = outcome.outcome === "selected" && options.some((o) => o.optionId === outcome.optionId && o.kind === "allow_once");
+    const toolName = p.toolCall?._meta?.toolName;
+    if (!allowed) turn?.refused.add(typeof toolName === "string" ? toolName : kind || "unknown");
+    return outcome;
   }
   request(method, params) {
     if (this.closing) {
@@ -37770,6 +37782,10 @@ var AcpRunner = class {
     let callerRegistered = false;
     let waitingOnPreReadyAbort = false;
     let stderrOffset = 0;
+    const reportOf = (turn) => turnReport(
+      { toolCalls: turn.toolCallsMap.values(), toolErrors: turn.toolErrorsMap.values(), refused: turn.refused },
+      req.verbose
+    );
     let turnState = null;
     let promptInFlight = false;
     let currentPhase = "session_setup";
@@ -37977,6 +37993,7 @@ var AcpRunner = class {
         toolCallsMap: /* @__PURE__ */ new Map(),
         toolErrorsMap: /* @__PURE__ */ new Map(),
         toolNames: /* @__PURE__ */ new Map(),
+        refused: /* @__PURE__ */ new Set(),
         toolCallsCount: 0,
         usage: null,
         finalFrom: 0,
@@ -38018,13 +38035,7 @@ var AcpRunner = class {
       const stopReason = typeof promptObj.stopReason === "string" ? promptObj.stopReason : "end_turn";
       const usage = turnState.usage;
       const response = turnState.responseChunks.map((c) => c.text).join("");
-      const report = turnReport(
-        {
-          toolCalls: turnState.toolCallsMap.values(),
-          toolErrors: turnState.toolErrorsMap.values()
-        },
-        req.verbose
-      );
+      const report = reportOf(turnState);
       const check2 = req.json ? checkJsonReply(finalMessageText(turnState.responseChunks.slice(turnState.finalFrom)), req.json.validate) : null;
       const duration_ms = Date.now() - startTime;
       this.logEvent("turn_end", {
@@ -38048,7 +38059,7 @@ var AcpRunner = class {
         duration_ms,
         stop_reason: stopReason
       };
-      if (cfgRes.warning) data.warnings = [cfgRes.warning];
+      if (cfgRes.warning) data.warnings = [cfgRes.warning, ...report.warnings ?? []];
       if (check2) data.structured_output = check2.value;
       return { ok: true, data };
     } catch (err) {
@@ -38111,7 +38122,8 @@ var AcpRunner = class {
           replyOverflowed ? "ACP response exceeded 4 MiB limit." : timedOut ? `qwen_run timed out after ${req.timeoutMs} ms.` : "qwen_run was cancelled by the client.",
           sid,
           null,
-          startTime
+          startTime,
+          turnState ? reportOf(turnState) : {}
         );
         const partialText = turnState?.responseChunks.map((c) => c.text).join("") ?? "";
         if (timedOut && !replyOverflowed && partialText && !failed.ok) {
@@ -38140,7 +38152,8 @@ var AcpRunner = class {
         classified.message,
         finalSid,
         null,
-        startTime
+        startTime,
+        turnState ? reportOf(turnState) : {}
       );
     } finally {
       if (timeoutTimer) clearTimeout(timeoutTimer);

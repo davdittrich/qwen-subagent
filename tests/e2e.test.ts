@@ -579,6 +579,19 @@ describe("CUJ 5: Agent requests and actionable error mapping", () => {
     }
   });
 
+  it("names a refused permission request in warnings, on success and on a timeout, capped and redacted", async () => {
+    const ask = (name: string) => `[PERM_TOOL:${name} {}]`;
+    await withMcpClient({}, async (client) => {
+      const warned = async (args: { prompt: string; timeout_ms?: number }) =>
+        JSON.stringify((await run(client, { task_type: "search", ...args })).body.warnings ?? []);
+      assert.match(await warned({ prompt: ask("mcp__x__write") }), /Refused a permission request for: mcp__x__write/);
+      assert.match(await warned({ prompt: `${ask("mcp__x__write")} [SLOW:2000]`, timeout_ms: 500 }), /mcp__x__write/);
+      assert.equal(await warned({ prompt: "[PERM:fetch]" }), "[]");
+      const long = await warned({ prompt: ask(`sk-${"a".repeat(300)}`) });
+      assert.ok(long.length < 250 && !long.includes("sk-aaaa"), long);
+    });
+  });
+
   // The fake sends toolCall.locations like real qwen: one path for an edit (inside the cwd unless [LOC:...] says otherwise).
   it("allows an edit in a read-write session only when every location is inside the cwd, symlinks and .. resolved", async () => {
     await withTmpDir("qwen-confine-", async (tmpDir) => {
