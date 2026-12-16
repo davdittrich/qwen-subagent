@@ -1,6 +1,6 @@
 {
   "name": "qwen-subagent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run Qwen Code as multi-turn Claude Code subagents behind one MCP tool (qwen_run).",
   "author": {
     "name": "Dennis Alexis Valin Dittrich"
