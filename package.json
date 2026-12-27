@@ -1,13 +1,21 @@
 {
   "name": "qwen-subagent",
-  "version": "0.1.1",
-  "description": "Run Qwen Code as a multi-turn Claude Code subagent behind one MCP tool (qwen_run).",
+  "version": "0.2.0",
+  "description": "Run Qwen Code as multi-turn subagents for coding agents behind one MCP tool (qwen_run).",
   "repository": "github:davdittrich/qwen-subagent",
   "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=20"
+  },
+  "pi": {
+    "extensions": [
+      "./pi-extension.js"
+    ],
+    "skills": [
+      "./skills"
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

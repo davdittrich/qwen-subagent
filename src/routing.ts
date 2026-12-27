@@ -556,7 +556,8 @@ export function readSetting(
   env: Record<string, string | undefined> = process.env,
 ): string | undefined {
   const cfg = env[`QWEN_SUBAGENT_CFG_${name}`]?.trim();
-  if (cfg && cfg !== "inherit") return cfg;
+  // Other hosts that read the Claude manifest leave its placeholders unexpanded.
+  if (cfg && cfg !== "inherit" && !cfg.startsWith("${user_config.")) return cfg;
   return env[`QWEN_SUBAGENT_${name}`];
 }
 

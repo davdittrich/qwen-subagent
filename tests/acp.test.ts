@@ -50,7 +50,7 @@ describe("a stdout line that is not a JSON object", () => {
       process.env.QWEN_SUBAGENT_ACP_CMD = JSON.stringify(["node", "-e", script]);
       const runner = new AcpRunner();
       try {
-        const res = await runner.run({ prompt: "go", timeout_ms: 5000 });
+        const res = await runner.run({ prompt: "go", cwd: os.tmpdir(), timeout_ms: 5000 });
         assert.equal(res.ok, false);
         assert.ok(!res.ok);
         assert.equal(res.error.error_code, "protocol_error");

@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "qwen-subagent": {
+      "command": "node",
+      "args": [
+        "./dist/server.cjs"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "AGY_SUBAGENT_DEPTH",
+        "CODEX_SUBAGENT_DEPTH",
+        "PI_SUBAGENT_DEPTH",
+        "QWEN_SUBAGENT_DEPTH",
+        "QWEN_SUBAGENT_ACP_CMD",
+        "QWEN_SUBAGENT_REVIEW_SKILL",
+        "QWEN_SUBAGENT_CANCEL_GRACE_MS",
+        "QWEN_SUBAGENT_LOG_FILE",
+        "QWEN_SUBAGENT_ALLOW_EXEC",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "OPENAI_MODEL"
+      ],
+      "tool_timeout_sec": 1800
+    }
+  }
+}

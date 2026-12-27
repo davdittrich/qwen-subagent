@@ -35806,24 +35806,24 @@ var McpServer = class {
       }
     });
     this.server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: Object.entries(this._registeredTools).filter(([, tool]) => tool.enabled).map(([name, tool]) => {
+      tools: Object.entries(this._registeredTools).filter(([, tool2]) => tool2.enabled).map(([name, tool2]) => {
         const toolDefinition = {
           name,
-          title: tool.title,
-          description: tool.description,
+          title: tool2.title,
+          description: tool2.description,
           inputSchema: (() => {
-            const obj = normalizeObjectSchema(tool.inputSchema);
+            const obj = normalizeObjectSchema(tool2.inputSchema);
             return obj ? toJsonSchemaCompat(obj, {
               strictUnions: true,
               pipeStrategy: "input"
             }) : EMPTY_OBJECT_JSON_SCHEMA;
           })(),
-          annotations: tool.annotations,
-          execution: tool.execution,
-          _meta: tool._meta
+          annotations: tool2.annotations,
+          execution: tool2.execution,
+          _meta: tool2._meta
         };
-        if (tool.outputSchema) {
-          const obj = normalizeObjectSchema(tool.outputSchema);
+        if (tool2.outputSchema) {
+          const obj = normalizeObjectSchema(tool2.outputSchema);
           if (obj) {
             toolDefinition.outputSchema = toJsonSchemaCompat(obj, {
               strictUnions: true,
@@ -35836,16 +35836,16 @@ var McpServer = class {
     }));
     this.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       try {
-        const tool = this._registeredTools[request.params.name];
-        if (!tool) {
+        const tool2 = this._registeredTools[request.params.name];
+        if (!tool2) {
           throw new McpError(ErrorCode.InvalidParams, `Tool ${request.params.name} not found`);
         }
-        if (!tool.enabled) {
+        if (!tool2.enabled) {
           throw new McpError(ErrorCode.InvalidParams, `Tool ${request.params.name} disabled`);
         }
         const isTaskRequest = !!request.params.task;
-        const taskSupport = tool.execution?.taskSupport;
-        const isTaskHandler = "createTask" in tool.handler;
+        const taskSupport = tool2.execution?.taskSupport;
+        const isTaskHandler = "createTask" in tool2.handler;
         if ((taskSupport === "required" || taskSupport === "optional") && !isTaskHandler) {
           throw new McpError(ErrorCode.InternalError, `Tool ${request.params.name} has taskSupport '${taskSupport}' but was not registered with registerToolTask`);
         }
@@ -35853,14 +35853,14 @@ var McpServer = class {
           throw new McpError(ErrorCode.MethodNotFound, `Tool ${request.params.name} requires task augmentation (taskSupport: 'required')`);
         }
         if (taskSupport === "optional" && !isTaskRequest && isTaskHandler) {
-          return await this.handleAutomaticTaskPolling(tool, request, extra);
+          return await this.handleAutomaticTaskPolling(tool2, request, extra);
         }
-        const args = await this.validateToolInput(tool, request.params.arguments, request.params.name);
-        const result = await this.executeToolHandler(tool, args, extra);
+        const args = await this.validateToolInput(tool2, request.params.arguments, request.params.name);
+        const result = await this.executeToolHandler(tool2, args, extra);
         if (isTaskRequest) {
           return result;
         }
-        await this.validateToolOutput(tool, result, request.params.name);
+        await this.validateToolOutput(tool2, result, request.params.name);
         return result;
       } catch (error62) {
         if (error62 instanceof McpError) {
@@ -35893,15 +35893,15 @@ var McpServer = class {
   /**
    * Validates tool input arguments against the tool's input schema.
    */
-  async validateToolInput(tool, args, toolName) {
+  async validateToolInput(tool2, args, toolName) {
     if (this._maxToolInputElements !== void 0 && toolInputElementCount(args, this._maxToolInputElements) > this._maxToolInputElements) {
       throw new McpError(ErrorCode.InvalidParams, `Invalid arguments for tool ${toolName}: arguments contain more than the maximum of ${this._maxToolInputElements} elements`);
     }
-    if (!tool.inputSchema) {
+    if (!tool2.inputSchema) {
       return void 0;
     }
-    const inputObj = normalizeObjectSchema(tool.inputSchema);
-    const schemaToParse = inputObj ?? tool.inputSchema;
+    const inputObj = normalizeObjectSchema(tool2.inputSchema);
+    const schemaToParse = inputObj ?? tool2.inputSchema;
     const parseResult = await safeParseAsync2(schemaToParse, args ?? {});
     if (!parseResult.success) {
       const error62 = "error" in parseResult ? parseResult.error : "Unknown error";
@@ -35913,8 +35913,8 @@ var McpServer = class {
   /**
    * Validates tool output against the tool's output schema.
    */
-  async validateToolOutput(tool, result, toolName) {
-    if (!tool.outputSchema) {
+  async validateToolOutput(tool2, result, toolName) {
+    if (!tool2.outputSchema) {
       return;
     }
     if (!("content" in result)) {
@@ -35926,7 +35926,7 @@ var McpServer = class {
     if (!result.structuredContent) {
       throw new McpError(ErrorCode.InvalidParams, `Output validation error: Tool ${toolName} has an output schema but no structured content was provided`);
     }
-    const outputObj = normalizeObjectSchema(tool.outputSchema);
+    const outputObj = normalizeObjectSchema(tool2.outputSchema);
     const parseResult = await safeParseAsync2(outputObj, result.structuredContent);
     if (!parseResult.success) {
       const error62 = "error" in parseResult ? parseResult.error : "Unknown error";
@@ -35937,15 +35937,15 @@ var McpServer = class {
   /**
    * Executes a tool handler (either regular or task-based).
    */
-  async executeToolHandler(tool, args, extra) {
-    const handler = tool.handler;
+  async executeToolHandler(tool2, args, extra) {
+    const handler = tool2.handler;
     const isTaskHandler = "createTask" in handler;
     if (isTaskHandler) {
       if (!extra.taskStore) {
         throw new Error("No task store provided.");
       }
       const taskExtra = { ...extra, taskStore: extra.taskStore };
-      if (tool.inputSchema) {
+      if (tool2.inputSchema) {
         const typedHandler = handler;
         return await Promise.resolve(typedHandler.createTask(args, taskExtra));
       } else {
@@ -35953,7 +35953,7 @@ var McpServer = class {
         return await Promise.resolve(typedHandler.createTask(taskExtra));
       }
     }
-    if (tool.inputSchema) {
+    if (tool2.inputSchema) {
       const typedHandler = handler;
       return await Promise.resolve(typedHandler(args, extra));
     } else {
@@ -35964,12 +35964,12 @@ var McpServer = class {
   /**
    * Handles automatic task polling for tools with taskSupport 'optional'.
    */
-  async handleAutomaticTaskPolling(tool, request, extra) {
+  async handleAutomaticTaskPolling(tool2, request, extra) {
     if (!extra.taskStore) {
       throw new Error("No task store provided for task-capable tool.");
     }
-    const args = await this.validateToolInput(tool, request.params.arguments, request.params.name);
-    const handler = tool.handler;
+    const args = await this.validateToolInput(tool2, request.params.arguments, request.params.name);
+    const handler = tool2.handler;
     const taskExtra = { ...extra, taskStore: extra.taskStore };
     const createTaskResult = args ? await Promise.resolve(handler.createTask(args, taskExtra)) : (
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -36662,14 +36662,22 @@ var import_node_path2 = __toESM(require("node:path"), 1);
 // package.json
 var package_default = {
   name: "qwen-subagent",
-  version: "0.1.1",
-  description: "Run Qwen Code as a multi-turn Claude Code subagent behind one MCP tool (qwen_run).",
+  version: "0.2.0",
+  description: "Run Qwen Code as multi-turn subagents for coding agents behind one MCP tool (qwen_run).",
   repository: "github:davdittrich/qwen-subagent",
   license: "MIT",
   private: true,
   type: "module",
   engines: {
     node: ">=20"
+  },
+  pi: {
+    extensions: [
+      "./pi-extension.js"
+    ],
+    skills: [
+      "./skills"
+    ]
   },
   scripts: {
     typecheck: "tsc --noEmit",
@@ -36911,8 +36919,8 @@ function parseAcpCmd(raw) {
 function toolFailure(update, knownTool) {
   if (update.status !== "failed") return null;
   const named = update._meta?.toolName;
-  const tool = typeof named === "string" ? named : knownTool ?? (typeof update.kind === "string" ? update.kind : "tool");
-  return { tool, error: "failed" };
+  const tool2 = typeof named === "string" ? named : knownTool ?? (typeof update.kind === "string" ? update.kind : "tool");
+  return { tool: tool2, error: "failed" };
 }
 function summarizeToolErrors(failures) {
   const byKey = /* @__PURE__ */ new Map();
@@ -37019,7 +37027,7 @@ ${conciseHint}`;
 }
 function readSetting(name, env = process.env) {
   const cfg = env[`QWEN_SUBAGENT_CFG_${name}`]?.trim();
-  if (cfg && cfg !== "inherit") return cfg;
+  if (cfg && cfg !== "inherit" && !cfg.startsWith("${user_config.")) return cfg;
   return env[`QWEN_SUBAGENT_${name}`];
 }
 var MODE_ID = { "read-only": "plan", "read-write": "default" };
@@ -37194,7 +37202,9 @@ var ChildConn = class {
         ),
         // maxRetries 0: a 429 surfaces as JSON-RPC code 429 instead of a retry for ever (qw-s3a-429-sysenv.ndjson).
         // The plugin sets the variable; the fallback is the file next to dist/.
-        QWEN_CODE_SYSTEM_SETTINGS_PATH: process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH ?? import_node_path2.default.join(__dirname, "..", "qwen-settings.json")
+        QWEN_CODE_SYSTEM_SETTINGS_PATH: process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH ?? import_node_path2.default.join(__dirname, "..", "qwen-settings.json"),
+        // A server that this child starts, directly or through another agent, hides its tool.
+        QWEN_SUBAGENT_DEPTH: "1"
       },
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
@@ -37751,6 +37761,12 @@ var AcpRunner = class {
         startTime
       );
     }
+    if (!cached2 && req.cwdExplicit === void 0 && process.cwd() === import_node_path2.default.resolve(__dirname, "..")) {
+      return fail(
+        "invalid_request",
+        "No cwd was given, and this server runs in its own plugin directory. Pass cwd with the absolute path of the project."
+      );
+    }
     if (req.sessionId) {
       if (this.activeSessions.has(req.sessionId)) {
         return this.makeError(
@@ -38203,7 +38219,7 @@ var server = new McpServer({
   name: "qwen-subagent",
   version: package_default.version
 });
-server.registerTool(
+var tool = server.registerTool(
   "qwen_run",
   {
     title: "Run Qwen Subagent",
@@ -38222,7 +38238,7 @@ server.registerTool(
       thought_level: external_exports.string().optional().describe(
         "Qwen reasoning_effort for the session. Must be in the model's live list. A model with no reasoning_effort option ignores it and the result carries a warning."
       ),
-      cwd: external_exports.string().optional().describe("Absolute working directory for the session."),
+      cwd: external_exports.string().optional().describe("Absolute working directory for the session. Pass the project root."),
       verbose: external_exports.boolean().optional().describe("Include tool_calls summary array in output (default: false)."),
       read_only: external_exports.boolean().optional().describe(
         "true: read-only session (plan mode; every edit and execute request is rejected; read-only shell commands such as ls may still run). false: read-write session. Omit: search and review use read-only, code uses read-write, and a follow-up keeps its session's mode. An unknown session_id runs read-only; a call that sets task_type overrides the stored mode."
@@ -38314,6 +38330,12 @@ server.registerTool(
     }
   }
 );
+server.server.oninitialized = () => {
+  const client = server.server.getClientVersion()?.name ?? "";
+  if (!process.env.QWEN_SUBAGENT_DEPTH && !client.startsWith("qwen")) return;
+  tool.disable();
+  process.stderr.write("[qwen-subagent] qwen_run is hidden: the caller is, or runs inside, Qwen Code.\n");
+};
 var exiting = false;
 async function shutdownAndExit() {
   if (exiting) return;

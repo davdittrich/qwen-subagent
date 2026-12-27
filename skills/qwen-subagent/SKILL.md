@@ -45,6 +45,7 @@ Prefer native `Read`, `Grep`, or `WebSearch` for small local lookups.
 
 ## Options
 
+- Pass `cwd` with the absolute project root on a new session.
 - Pass `digest: true` for findings with `file:line` and no file echoes.
 - Pass `skill` to ask Qwen to read and follow one of its skills. Qwen answers
   `SKILL_NOT_FOUND` when it lacks the skill. `--safe-mode` turns off Qwen's

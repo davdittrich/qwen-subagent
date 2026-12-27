@@ -224,6 +224,8 @@ class ChildConn {
         // The plugin sets the variable; the fallback is the file next to dist/.
         QWEN_CODE_SYSTEM_SETTINGS_PATH:
           process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH ?? path.join(__dirname, "..", "qwen-settings.json"),
+        // A server that this child starts, directly or through another agent, hides its tool.
+        QWEN_SUBAGENT_DEPTH: "1",
       },
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
@@ -946,6 +948,14 @@ export class AcpRunner {
         req.sessionId!,
         null,
         startTime,
+      );
+    }
+
+    // Some hosts start the server in its plugin directory, which is never the project.
+    if (!cached && req.cwdExplicit === undefined && process.cwd() === path.resolve(__dirname, "..")) {
+      return fail(
+        "invalid_request",
+        "No cwd was given, and this server runs in its own plugin directory. Pass cwd with the absolute path of the project.",
       );
     }
 

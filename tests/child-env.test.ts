@@ -29,6 +29,10 @@ describe("ACP child environment", () => {
     assert.equal(seen.path, process.env.PATH);
   });
 
+  it("marks the qwen child, so that a nested server hides its tool", async () => {
+    assert.equal((await dump({})).depth, "1");
+  });
+
   // Revision 4: 429 only surfaces (instead of a retry for ever) with generationConfig.maxRetries 0.
   it("points the child at the plugin-owned system settings with maxRetries 0", async () => {
     const seen = await dump({});

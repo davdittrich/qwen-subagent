@@ -13,7 +13,8 @@ a reasoning_effort option.
 Next, strip a skill token if present: `/name` or `/plugin:name`, without the
 slash. The rest is the review target.
 Call `qwen_run` with `task_type: "review"` and `skill` set to the skill name
-when a token was given. The review runs in a read-only session. It edits no file.
+when a token was given. Set `cwd` to the project root.
+The review runs in a read-only session. It edits no file.
 With a skill, follow it with "Review <the target>".
 Without a skill, follow it with "Critique <the target>; verified bugs and risks
 with file:line".

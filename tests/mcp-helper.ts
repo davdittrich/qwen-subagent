@@ -8,7 +8,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import * as routing from "../src/routing.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "..");
+export const repoRoot = path.resolve(__dirname, "..");
 const serverCjsPath = path.join(repoRoot, "dist", "server.cjs");
 export const fakeAcpPath = path.join(repoRoot, "tests", "fake-acp.mjs");
 
@@ -20,34 +20,42 @@ export const fakeAcpCmd = (): string[] => [
   ...routing.DEFAULT_ACP_CMD.slice(1),
 ];
 
+// The server starts in a temporary directory: the checkout is its plugin directory, where a call needs a cwd.
 // The developer's environment is copied, but the credentials are dropped unless the test
 // passes them, so the no-credential tests do not depend on the machine.
 export async function withMcpClient<T>(
   extraEnv: Record<string, string>,
-  fn: (client: Client) => Promise<T>,
+  fn: (client: Client, stderr: () => string) => Promise<T>,
+  opts: { clientName?: string; cwd?: string } = {},
 ): Promise<T> {
-  const client = new Client({ name: "e2e-test-client", version: "0.1.0" });
+  const client = new Client({ name: opts.clientName ?? "e2e-test-client", version: "0.1.0" });
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined) env[k] = v;
   }
   delete env.OPENAI_API_KEY;
+  delete env.QWEN_SUBAGENT_DEPTH;
   delete env.QWEN_CODE_SYSTEM_SETTINGS_PATH;
   env.QWEN_SUBAGENT_ACP_CMD = JSON.stringify(fakeAcpCmd());
   Object.assign(env, extraEnv);
 
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [serverCjsPath],
-    env,
-    stderr: "pipe",
+  return withTmpDir("qwen-srv-", async (tmp) => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [serverCjsPath],
+      env,
+      cwd: opts.cwd ?? tmp,
+      stderr: "pipe",
+    });
+    let errText = "";
+    transport.stderr?.on("data", (d: Buffer) => (errText += d.toString()));
+    await client.connect(transport);
+    try {
+      return await fn(client, () => errText);
+    } finally {
+      await client.close();
+    }
   });
-  await client.connect(transport);
-  try {
-    return await fn(client);
-  } finally {
-    await client.close();
-  }
 }
 
 export function parseToolJson(

@@ -7,7 +7,8 @@ allowed-tools: mcp__plugin_qwen-subagent_qwen-subagent__qwen_run
 Strip these tokens from the arguments first; the last of each kind wins:
 `--digest` or `--no-digest`, `--model <value>`, `--effort <value>`. The rest
 is the prompt.
-Call `qwen_run` with `prompt` set to the question and `task_type: "search"`.
+Call `qwen_run` with `prompt` set to the question, `task_type: "search"` and
+`cwd` set to the project root.
 Set `model` and `thought_level` to the `--model` and `--effort` values when
 given, verbatim; otherwise omit them.
 `--effort` is accepted and ignored with a warning unless the model exposes

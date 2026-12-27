@@ -40,10 +40,23 @@ const QWEN_LIVE = live("qwen3-coder-plus", "qwen3-coder-flash", "qwen3-max", "qw
 const idOf = (name: string) => `$runtime|openai|${name}(openai)`;
 
 describe("release version", () => {
-  it("keeps .claude-plugin/plugin.json in step with package.json", () => {
-    const read = (rel: string) =>
-      JSON.parse(readFileSync(new URL(rel, import.meta.url), "utf8")) as { version: string };
-    assert.equal(read("../.claude-plugin/plugin.json").version, read("../package.json").version);
+  const read = <T = { version: string }>(rel: string) =>
+    JSON.parse(readFileSync(new URL(`../${rel}`, import.meta.url), "utf8")) as T;
+
+  it("keeps every manifest and the lock file in step with package.json", () => {
+    const want = read("package.json").version;
+    for (const rel of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json", "package-lock.json"]) {
+      assert.equal(read(rel).version, want, rel);
+    }
+    assert.equal(read<{ packages: Record<string, { version: string }> }>("package-lock.json").packages[""]!.version, want);
+  });
+
+  it("points both MCP files at the committed bundle", () => {
+    type Mcp = { mcpServers: Record<string, { args: string[]; cwd?: string }> };
+    const codex = read<Mcp>(read<{ mcpServers: string }>(".codex-plugin/plugin.json").mcpServers).mcpServers["qwen-subagent"]!;
+    assert.deepEqual([codex.args, codex.cwd], [["./dist/server.cjs"], "."]);
+    assert.deepEqual(read<Mcp>("mcp_config.json").mcpServers["qwen-subagent"]!.args, ["${PLUGIN_ROOT}/dist/server.cjs"]);
+    assert.ok(readFileSync(new URL("../dist/server.cjs", import.meta.url)).length > 0);
   });
 });
 

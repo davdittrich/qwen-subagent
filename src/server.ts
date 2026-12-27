@@ -11,7 +11,7 @@ const server = new McpServer({
   version: pkg.version,
 });
 
-server.registerTool(
+const tool = server.registerTool(
   "qwen_run",
   {
     title: "Run Qwen Subagent",
@@ -48,7 +48,7 @@ server.registerTool(
       cwd: z
         .string()
         .optional()
-        .describe("Absolute working directory for the session."),
+        .describe("Absolute working directory for the session. Pass the project root."),
       verbose: z
         .boolean()
         .optional()
@@ -170,6 +170,14 @@ server.registerTool(
     }
   },
 );
+
+// The model of this agent must never call itself: it does not see the tool.
+server.server.oninitialized = () => {
+  const client = server.server.getClientVersion()?.name ?? "";
+  if (!process.env.QWEN_SUBAGENT_DEPTH && !client.startsWith("qwen")) return;
+  tool.disable();
+  process.stderr.write("[qwen-subagent] qwen_run is hidden: the caller is, or runs inside, Qwen Code.\n");
+};
 
 let exiting = false;
 async function shutdownAndExit(): Promise<void> {
