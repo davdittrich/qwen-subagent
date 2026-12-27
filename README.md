@@ -1,14 +1,13 @@
 # qwen-subagent
 
-`qwen-subagent` is a Claude Code plugin that lets Claude delegate a task to
-Qwen Code through one MCP tool, `qwen_run`. It needs Node.js 20 or newer, the
-`qwen` CLI on your `PATH` and Qwen credentials.
+`qwen-subagent` is a plugin for Claude Code, Codex, agy and pi. It lets your
+coding agent delegate a task to Qwen Code through one MCP tool, `qwen_run`. It
+needs Node.js 20 or newer, the `qwen` CLI on your `PATH` and Qwen credentials.
 
 The plugin adds four slash commands: `/qwen-subagent:qwen`,
 `/qwen-subagent:qwen-search`, `/qwen-subagent:qwen-review` and
-`/qwen-subagent:qwen-models`. Claude Code's own subagents use Anthropic models.
-This plugin gives Claude a second option. It hands a task to Qwen, reads the
-answer and picks up the same Qwen session on a later turn.
+`/qwen-subagent:qwen-models`. The agent hands a task to Qwen, reads the answer
+and picks up the same Qwen session on a later turn.
 
 The server starts one `qwen --acp` child process. It speaks the Agent Client
 Protocol (ACP) to that child over stdio. One child serves all sessions.
@@ -37,22 +36,76 @@ What you get:
 
 ## Install
 
-Register the repository as a marketplace, then install the plugin:
+Install the plugin in the agent that calls `qwen_run`: Claude Code, Codex, agy
+or pi. Do not add it to Qwen Code. An agent must not call itself, so the server
+hides `qwen_run` from Qwen Code. It also hides `qwen_run` from an agent that
+works on a task for Qwen Code, if each agent on the way passes
+`QWEN_SUBAGENT_DEPTH` on.
 
-```text
-/plugin marketplace add davdittrich/qwen-subagent
-/plugin install qwen-subagent@qwen-subagent
+The repository ships a built bundle (`dist/server.cjs`), so nothing needs a
+local build.
+
+### Claude Code
+
+Add the repository as a marketplace, then install the plugin:
+
+```bash
+claude plugin marketplace add davdittrich/qwen-subagent
+claude plugin install qwen-subagent@qwen-subagent
 ```
 
-To try the plugin from a local clone, run:
+To try it from a clone, or to remove it:
 
 ```bash
 claude --plugin-dir /path/to/qwen-subagent
+claude plugin uninstall qwen-subagent
 ```
 
-The bundle `dist/server.cjs` is committed, so no local build is needed. Claude
-Code namespaces plugin commands, so run `/qwen-subagent:qwen <task>`. To
-remove the plugin, run `claude plugin uninstall qwen-subagent`.
+### Codex
+
+```bash
+codex plugin marketplace add davdittrich/qwen-subagent
+codex plugin add qwen-subagent@qwen-subagent
+```
+
+Codex passes only listed environment variables to a server. The plugin lists
+its own settings, the `OPENAI_*` variables that Qwen Code reads and the proxy
+variables.
+
+`codex exec` cannot ask you for permission and cancels the call. For such runs,
+allow the tool in `~/.codex/config.toml`:
+
+```toml
+[plugins."qwen-subagent@qwen-subagent".mcp_servers.qwen-subagent]
+default_tools_approval_mode = "approve"
+```
+
+### agy
+
+```bash
+agy plugin install https://github.com/davdittrich/qwen-subagent
+```
+
+A headless run (`agy -p`) cannot ask you for permission. For such runs, add
+`"mcp(qwen-subagent/*)"` to `permissions.allow` in
+`~/.gemini/antigravity-cli/settings.json`.
+
+### pi
+
+```bash
+pi install git:github.com/davdittrich/qwen-subagent
+```
+
+### In every agent
+
+- Pass `cwd`, the absolute path of your project, when you start a session.
+  Codex and agy start the server in the plugin directory. There, a call without
+  `cwd` returns `invalid_request`.
+- The skill `qwen-subagent` tells the agent when and how to call `qwen_run`.
+  The slash commands work in Claude Code.
+- Plugin options exist only in Claude Code. In the other agents, set the
+  `QWEN_SUBAGENT_<NAME>` variables before you start the agent. See
+  [Configuration](#configuration).
 
 ## How a call runs
 
@@ -188,7 +241,8 @@ records in memory until the MCP connection closes. For a clean start, leave
 `session_busy`.
 
 `cwd` sets the working directory of a new session. It must be absolute. It
-defaults to the working directory of the server process. A follow-up call
+defaults to the working directory of the server process, except when that is the
+plugin directory: then the call returns `invalid_request`. A follow-up call
 whose `cwd` differs from the session's `cwd` returns `invalid_request`.
 
 ## Output control
@@ -356,9 +410,9 @@ not redact model output (`response`, `partial_response`, tool call titles) or
 
 Each setting is a plugin option, which Claude Code exports as
 `QWEN_SUBAGENT_CFG_<NAME>`. An empty option, or the value `inherit`, falls
-through to the variable `QWEN_SUBAGENT_<NAME>`, and then to the default. Restart
-Claude Code after a change, because Claude Code fixes the environment when it
-starts the server.
+through to the variable `QWEN_SUBAGENT_<NAME>`, and then to the default. In
+every other agent, set that variable. Restart the agent after a change, because
+the environment of the server is fixed when it starts.
 
 | Plugin option | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
@@ -369,27 +423,9 @@ starts the server.
 | `allow_exec` | `QWEN_SUBAGENT_ALLOW_EXEC` | off | `true` or `1` allows shell commands in read-write sessions |
 
 The plugin sets `QWEN_CODE_SYSTEM_SETTINGS_PATH` to `qwen-settings.json` in
-the plugin directory. That file sets `maxRetries` to 0.
-
-## Differences from codex-subagent
-
-Read this if you know `codex-subagent`.
-
-| Area | codex-subagent | qwen-subagent |
-| --- | --- | --- |
-| Model choice | tiers `luna`, `terra`, `sol`, `astra`, or an exact id | exact id, exact name or base id, or a unique part of a name or base id |
-| Default model | `luna` | none: the session keeps Qwen's model |
-| `thought_level` | checked against the live list; wrong value is `invalid_request` | ignored with a warning when the model has no `reasoning_effort` option |
-| `deny_exec` | accepted, no effect | rejects shell commands |
-| `allow_exec` | none | opt-in setting, off by default |
-| Sandbox | Codex session modes `read-only` and `workspace-write` | no OS sandbox: one child command plus a server permission policy |
-| `review` session | `workspace-write` | read-only |
-| Child command | `codex-acp` | `qwen --acp --approval-mode plan --safe-mode --exclude-tools ...` |
-| Skills | `~/.codex/skills` | `~/.qwen/skills`, `.qwen/skills`, `.agents/skills`; untested |
-| Auth | ChatGPT login or `CODEX_API_KEY` | `OPENAI_API_KEY`, or Qwen's own settings |
-| `auth_method` values | `chatgpt`, `api-key`, `unknown` | `api-key`, `configured` |
-| Rate limit | `quota_exhausted` on text `HTTP 429` or `quota exceeded` | the same texts, and JSON-RPC code 429 after about 70 to 80 s |
-| Missing binary | `codex_missing` | `qwen_missing` |
+the plugin directory. That file sets `maxRetries` to 0. The server also sets
+`QWEN_SUBAGENT_DEPTH=1` for Qwen Code, which hides `qwen_run` inside a delegated
+task.
 
 ## Tested versions
 
