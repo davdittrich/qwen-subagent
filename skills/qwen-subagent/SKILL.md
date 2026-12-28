@@ -24,8 +24,9 @@ Prefer native `Read`, `Grep`, or `WebSearch` for small local lookups.
   overrides the stored mode.
 - Edits in a read-write session are allowed only inside the session cwd.
   Symlink escapes and edits with no target path are rejected.
-- Shell commands in a read-write session run only when `allow_exec` is set.
-- `deny_exec: true` rejects shell commands, even when `allow_exec` is set.
+- Shell commands, and reads outside the session cwd, run in a read-write
+  session unless `allow_exec` is off.
+- `deny_exec: true` rejects both, even when `allow_exec` is on.
 - Omit `session_id` for an independent task. Pass it to continue the same
   task: history carries over and grows every turn.
 
@@ -47,9 +48,9 @@ Prefer native `Read`, `Grep`, or `WebSearch` for small local lookups.
 
 - Pass `cwd` with the absolute project root on a new session.
 - Pass `digest: true` for findings with `file:line` and no file echoes.
-- Pass `skill` to ask Qwen to read and follow one of its skills. Qwen answers
-  `SKILL_NOT_FOUND` when it lacks the skill. `--safe-mode` turns off Qwen's
-  skill loading, and no fixture shows the `skill` contract under that flag.
+- Pass `skill` to make Qwen follow one of its skills. A skill that needs
+  scripts or other files of its folder also needs `read_only: false`. The reply
+  is `SKILL_NOT_FOUND` when the skill does not exist.
 - Pass `json_schema` to get a checked `structured_output`. The plugin checks
   the reply. A mismatch returns `schema_mismatch` and keeps the session.
 - On `auth_required`: set `OPENAI_API_KEY`, `OPENAI_BASE_URL` and

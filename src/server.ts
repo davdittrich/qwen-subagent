@@ -16,7 +16,7 @@ const tool = server.registerTool(
   {
     title: "Run Qwen Subagent",
     description:
-      "Run a Qwen Code subagent via qwen --acp. It can read files and search the web. A read-write session (code by default) can also edit files inside the session cwd; every edit is approved by this server. Shell commands are rejected unless the user turned on the allow_exec setting, and deny_exec: true rejects them in any case. A read-only session (search and review by default, or read_only: true) runs in plan mode and rejects every edit and every execute request; Qwen may still run read-only shell commands such as ls without asking. There is no OS sandbox. An unknown session_id (for example after a server restart) runs read-only; a call that sets task_type overrides the stored mode. Reuse session_id for warm multi-turn follow-ups.",
+      "Run a Qwen Code subagent via qwen --acp. It can read files and search the web. A read-write session (code by default) can also edit files inside the session cwd; every edit is approved by this server. It can also run shell commands, unless the user turned off the allow_exec setting or the call sets deny_exec: true. A read-only session (search and review by default, or read_only: true) runs in plan mode and rejects every edit and every execute request; Qwen may still run read-only shell commands such as ls without asking. There is no OS sandbox. An unknown session_id (for example after a server restart) runs read-only; a call that sets task_type overrides the stored mode. Reuse session_id for warm multi-turn follow-ups.",
     inputSchema: {
       prompt: z
         .string()
@@ -73,7 +73,7 @@ const tool = server.registerTool(
         .string()
         .optional()
         .describe(
-          "Name of a skill in Qwen's own skill set (~/.qwen/skills, .qwen/skills or .agents/skills). Review turns default to the REVIEW_SKILL setting. Qwen replies SKILL_NOT_FOUND if it lacks the skill.",
+          "Name of a Qwen skill: a folder in .qwen/skills or .agents/skills, in cwd or the home directory. Review turns default to the REVIEW_SKILL setting. Qwen replies SKILL_NOT_FOUND if it lacks the skill.",
         ),
       json_schema: z
         .record(z.string(), z.unknown())

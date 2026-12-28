@@ -1293,6 +1293,7 @@ export class AcpRunner {
               appendSkillContract(
                 turnPrompt,
                 resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType),
+                cached?.cwd ?? req.cwdNormalized,
               ),
               req.digest,
               req.json?.schema,

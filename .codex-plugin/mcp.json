@@ -16,6 +16,7 @@
         "QWEN_SUBAGENT_CANCEL_GRACE_MS",
         "QWEN_SUBAGENT_LOG_FILE",
         "QWEN_SUBAGENT_ALLOW_EXEC",
+        "QWEN_HOME",
         "HTTPS_PROXY",
         "HTTP_PROXY",
         "NO_PROXY",

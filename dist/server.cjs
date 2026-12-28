@@ -7242,12 +7242,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs2, exportName) {
+    function addFormats(ajv, list, fs3, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs2[f]);
+        ajv.addFormat(f, fs3[f]);
     }
     module2.exports = exports2 = formatsPlugin;
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -36656,7 +36656,7 @@ var StdioServerTransport = class {
 
 // src/acp.ts
 var import_node_child_process = require("node:child_process");
-var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_fs2 = __toESM(require("node:fs"), 1);
 var import_node_path2 = __toESM(require("node:path"), 1);
 
 // package.json
@@ -36699,6 +36699,8 @@ var package_default = {
 };
 
 // src/routing.ts
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_os = __toESM(require("node:os"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
 var ERROR_HINTS = {
   invalid_request: "Fix the named parameter or omit session_id.",
@@ -36718,12 +36720,36 @@ function resolveSkill(requested, envReviewSkill, effectiveTaskType) {
   const fallback = envReviewSkill?.trim();
   return effectiveTaskType === "review" && fallback && SKILL_NAME.test(fallback) ? fallback : void 0;
 }
-function appendSkillContract(prompt, skill) {
+function findSkill(skill, cwd) {
+  const name = skill.slice(skill.lastIndexOf(":") + 1);
+  const home = import_node_os.default.homedir();
+  const bases = [
+    import_node_path.default.join(cwd, ".qwen"),
+    import_node_path.default.join(cwd, ".agents"),
+    import_node_path.default.resolve((process.env.QWEN_HOME || "~/.qwen").replace(/^~(?=$|[/\\])/, () => home)),
+    import_node_path.default.join(home, ".agents")
+  ];
+  for (const base of bases) {
+    try {
+      const dir = import_node_fs.default.realpathSync(import_node_path.default.join(base, "skills", name));
+      return { dir, text: import_node_fs.default.readFileSync(import_node_path.default.join(dir, "SKILL.md"), "utf8") };
+    } catch {
+    }
+  }
+  return void 0;
+}
+function appendSkillContract(prompt, skill, cwd) {
   if (!skill) return prompt;
-  return prompt + `
+  const found = findSkill(skill, cwd);
+  return found ? `${prompt}
 
 ---
-SKILL: Follow your installed skill \`${skill}\` for this task. Read its SKILL.md and any file it points to; resolve relative paths against that skill's directory. Look in ~/.qwen/skills, .qwen/skills and .agents/skills. If you have no such skill, reply SKILL_NOT_FOUND and stop.`;
+SKILL: Follow the skill \`${skill}\` below for this task. It is already loaded. Its folder is ${found.dir}; resolve relative paths against it.
+
+${found.text}` : `${prompt}
+
+---
+SKILL: Follow your installed skill \`${skill}\` for this task. If you have no such skill, reply SKILL_NOT_FOUND and stop.`;
 }
 function appendOutputContract(prompt, digest, jsonSchema) {
   let out = digest ? prompt + DIGEST_CONTRACT : prompt;
@@ -37039,14 +37065,14 @@ function sessionMode(a) {
   if (a.storedMode !== null) return a.storedMode;
   return a.coldLoad ? "read-only" : "read-write";
 }
-var allowExec = (env = process.env) => ["1", "true"].includes(readSetting("ALLOW_EXEC", env)?.trim().toLowerCase() ?? "");
+var allowExec = (env = process.env) => ["", "1", "true"].includes(readSetting("ALLOW_EXEC", env)?.trim().toLowerCase() ?? "");
 function isInsideDir(dir, target) {
   const rel = import_node_path.default.relative(dir, target);
   return !(rel === ".." || rel.startsWith(`..${import_node_path.default.sep}`) || import_node_path.default.isAbsolute(rel));
 }
 function permissionDecision(kind, options, policy) {
   const rw = policy.sessionMode === "read-write";
-  const allowed = kind === "fetch" || rw && (kind === "edit" && policy.editInside || kind === "execute" && policy.allowExec && !policy.denyExec);
+  const allowed = kind === "fetch" || rw && kind === "edit" && policy.editInside || rw && policy.allowExec && !policy.denyExec && ["execute", "read", "search"].includes(kind);
   const pick2 = allowed && options.find((o) => o.kind === "allow_once" && !o.optionId.startsWith("proceed_always")) || options.find((o) => o.kind === "reject_once");
   return pick2 ? { outcome: "selected", optionId: pick2.optionId } : { outcome: "cancelled" };
 }
@@ -37118,7 +37144,7 @@ async function raceAbort(signal, promise2) {
 function editInsideCwd(locations, cwd) {
   if (!Array.isArray(locations) || locations.length === 0) return false;
   try {
-    const root = import_node_fs.default.realpathSync(cwd);
+    const root = import_node_fs2.default.realpathSync(cwd);
     return locations.every((loc) => {
       if (typeof loc?.path !== "string" || !import_node_path2.default.isAbsolute(loc.path)) return false;
       if (loc.path.split(/[\\/]/).includes("..")) return false;
@@ -37126,10 +37152,10 @@ function editInsideCwd(locations, cwd) {
       const tail = [];
       for (; ; ) {
         try {
-          existing = import_node_fs.default.realpathSync(existing);
+          existing = import_node_fs2.default.realpathSync(existing);
           break;
         } catch {
-          if (import_node_fs.default.lstatSync(existing, { throwIfNoEntry: false })) return false;
+          if (import_node_fs2.default.lstatSync(existing, { throwIfNoEntry: false })) return false;
           const up = import_node_path2.default.dirname(existing);
           if (up === existing) return false;
           tail.unshift(import_node_path2.default.basename(existing));
@@ -37578,7 +37604,7 @@ var AcpRunner = class {
       error_code: fields.error_code ?? null
     }));
     try {
-      import_node_fs.default.appendFileSync(logPath, `${line}
+      import_node_fs2.default.appendFileSync(logPath, `${line}
 `, "utf8");
     } catch {
     }
@@ -38037,7 +38063,8 @@ var AcpRunner = class {
             text: appendOutputContract(
               appendSkillContract(
                 turnPrompt,
-                resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType)
+                resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType),
+                cached2?.cwd ?? req.cwdNormalized
               ),
               req.digest,
               req.json?.schema
@@ -38223,7 +38250,7 @@ var tool = server.registerTool(
   "qwen_run",
   {
     title: "Run Qwen Subagent",
-    description: "Run a Qwen Code subagent via qwen --acp. It can read files and search the web. A read-write session (code by default) can also edit files inside the session cwd; every edit is approved by this server. Shell commands are rejected unless the user turned on the allow_exec setting, and deny_exec: true rejects them in any case. A read-only session (search and review by default, or read_only: true) runs in plan mode and rejects every edit and every execute request; Qwen may still run read-only shell commands such as ls without asking. There is no OS sandbox. An unknown session_id (for example after a server restart) runs read-only; a call that sets task_type overrides the stored mode. Reuse session_id for warm multi-turn follow-ups.",
+    description: "Run a Qwen Code subagent via qwen --acp. It can read files and search the web. A read-write session (code by default) can also edit files inside the session cwd; every edit is approved by this server. It can also run shell commands, unless the user turned off the allow_exec setting or the call sets deny_exec: true. A read-only session (search and review by default, or read_only: true) runs in plan mode and rejects every edit and every execute request; Qwen may still run read-only shell commands such as ls without asking. There is no OS sandbox. An unknown session_id (for example after a server restart) runs read-only; a call that sets task_type overrides the stored mode. Reuse session_id for warm multi-turn follow-ups.",
     inputSchema: {
       prompt: external_exports.string().describe("Task instruction for the Qwen subagent (non-empty)."),
       session_id: external_exports.string().optional().describe(
@@ -38248,7 +38275,7 @@ var tool = server.registerTool(
       ),
       digest: external_exports.boolean().optional().describe("Append a digest contract: findings with file:line, no file echoes."),
       skill: external_exports.string().optional().describe(
-        "Name of a skill in Qwen's own skill set (~/.qwen/skills, .qwen/skills or .agents/skills). Review turns default to the REVIEW_SKILL setting. Qwen replies SKILL_NOT_FOUND if it lacks the skill."
+        "Name of a Qwen skill: a folder in .qwen/skills or .agents/skills, in cwd or the home directory. Review turns default to the REVIEW_SKILL setting. Qwen replies SKILL_NOT_FOUND if it lacks the skill."
       ),
       json_schema: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe(
         "JSON Schema the reply must match; parsed value in structured_output, else error schema_mismatch."

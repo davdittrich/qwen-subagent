@@ -1,7 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { readFileSync } from "node:fs";
+import fs, { readFileSync } from "node:fs";
+import os from "node:os";
 import {
   validateRequest,
   parseAcpCmd,
@@ -83,19 +84,46 @@ describe("skill pointer", () => {
     assert.equal(resolveSkill(undefined, "a b`c", "review"), undefined);
   });
 
-  it("appends a read-the-skill instruction that names the skill", () => {
-    const out = appendSkillContract("p", "caveman:caveman-review");
+  const nowhere = path.join(os.tmpdir(), "qwen-no-such-project");
+
+  it("asks for an installed skill by name, with the SKILL_NOT_FOUND rule, when no skill folder has it", () => {
+    const out = appendSkillContract("p", "no:such-skill-xyz", nowhere);
     assert.ok(out.startsWith("p\n\n---\nSKILL: "));
-    assert.ok(out.includes("`caveman:caveman-review`"));
+    assert.ok(out.includes("`no:such-skill-xyz`"));
     assert.ok(out.includes("SKILL_NOT_FOUND"));
-    assert.equal(appendSkillContract("p", undefined), "p");
+    assert.equal(appendSkillContract("p", undefined, nowhere), "p");
   });
 
-  // Qwen reads skills from ~/.qwen/skills, .qwen/skills and .agents/skills (ticket Revision 2).
-  it("names the Qwen skill directories in the SKILL_NOT_FOUND text", () => {
-    const out = appendSkillContract("p", "a:b");
-    assert.match(out, /\.qwen\/skills/);
-    assert.doesNotMatch(out, /codex/i);
+  // --safe-mode turns off Qwen's own skill loading, so the server finds the skill where Qwen would.
+  it("puts the text of a found skill in the prompt: project before user, .qwen before .agents, any plugin prefix", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "qwen skills-"));
+    const [project, home, qwenHome] = ["project", "home", "home/custom"].map((d) => path.join(root, d)) as [string, string, string];
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, QWEN_HOME: process.env.QWEN_HOME };
+    const text = () => appendSkillContract("p", "plug:demo-skill", project).match(/text-of-(\S+)/)?.[1];
+    try {
+      process.env.HOME = process.env.USERPROFILE = home;
+      delete process.env.QWEN_HOME;
+      assert.equal(text(), undefined);
+      // From the last place in Qwen's order to the first: each new copy wins over the ones before it.
+      const places: Array<[string, string]> = [
+        ["user-agents", path.join(home, ".agents")],
+        ["user-qwen", path.join(home, ".qwen")],
+        ["user-qwen-home", qwenHome],
+        ["project-agents", path.join(project, ".agents")],
+        ["project-qwen", path.join(project, ".qwen")],
+      ];
+      for (const [label, base] of places) {
+        if (base === qwenHome) process.env.QWEN_HOME = "~/custom";
+        const dir = path.join(base, "skills", "demo-skill");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "SKILL.md"), `text-of-${label}\n`);
+        assert.equal(text(), label);
+        assert.ok(appendSkillContract("p", "demo-skill", project).includes(fs.realpathSync(dir)), label);
+      }
+    } finally {
+      for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("rejects a skill name with unsafe characters", () => {
@@ -653,6 +681,15 @@ describe("permissionDecision", () => {
     ["execute", "read-write", false, true, REJECT],
     ["execute", "read-write", true, false, ALLOW],
     ["execute", "read-write", true, true, REJECT],
+    // A shell can read every file, so a session with a shell may also read outside cwd.
+    ["read", "read-only", true, false, REJECT],
+    ["read", "read-write", false, false, REJECT],
+    ["read", "read-write", true, true, REJECT],
+    ["read", "read-write", true, false, ALLOW],
+    ["search", "read-only", true, false, REJECT],
+    ["search", "read-write", false, false, REJECT],
+    ["search", "read-write", true, true, REJECT],
+    ["search", "read-write", true, false, ALLOW],
     ["fetch", "read-only", false, false, ALLOW],
     ["fetch", "read-only", true, true, ALLOW],
     ["fetch", "read-write", false, false, ALLOW],
@@ -694,7 +731,7 @@ describe("permissionDecision", () => {
   });
 
   it("rejects an unknown or empty kind", () => {
-    for (const kind of ["read", "search", "delete", "move", "", "edit "]) {
+    for (const kind of ["delete", "move", "", "edit "]) {
       assert.deepEqual(decide(kind, policy("read-write", true)), REJECT, JSON.stringify(kind));
     }
   });

@@ -64,7 +64,7 @@
     "allow_exec": {
       "type": "string",
       "title": "Allow shell commands",
-      "description": "Set to true to let Qwen run shell commands in read-write sessions. Off by default: Qwen has no OS sandbox here.",
+      "description": "Shell commands in read-write sessions. Empty or inherit: use QWEN_SUBAGENT_ALLOW_EXEC, else on. true or 1: on. Any other value, such as false: off. Qwen has no OS sandbox here.",
       "default": ""
     }
   }

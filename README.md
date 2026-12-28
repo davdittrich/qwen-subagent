@@ -20,7 +20,9 @@ What you get:
 
 - Three task types (`search`, `review` and `code`), each with its own session
   mode.
-- Read-only sessions for search and review, and a read-write session for code.
+- Read-only sessions for `search` and `review` calls, and a read-write session
+  for code. The `qwen-review` command uses a read-write session, so that a
+  review can run commands.
 - Multi-turn sessions that recover after a child crash.
 - On a timeout, the partial reply comes back with the error.
 - `digest` for short findings, and `json_schema` for replies that the server
@@ -182,8 +184,9 @@ The server answers every permission request by session mode:
   `toolCall.locations` resolves inside the session `cwd`. A path with `..`, a
   dangling symlink, or a request with no path fails that check.
 - A read-write session allows web fetch.
-- A read-write session allows `execute` only when the `allow_exec` setting is
-  on and `deny_exec` is not `true`.
+- A read-write session allows `execute` unless the `allow_exec` setting is off
+  or `deny_exec` is `true`. With `execute`, it also allows reads and searches
+  outside the session `cwd`, so that a skill can read its own folder.
 - The server rejects all other requests. It selects only `allow_once`
   options, never `allow_always` or `proceed_always`.
 - A request from outside any running turn gets the strictest policy.
@@ -250,10 +253,13 @@ whose `cwd` differs from the session's `cwd` returns `invalid_request`.
 - `digest` (boolean): the reply holds findings with `file:line` and no copied
   file text.
 - `skill` (string): the name of a Qwen skill, as `skill` or `plugin:skill`.
-  The server adds an instruction that tells Qwen to read the skill's
-  `SKILL.md` and follow it. Qwen answers `SKILL_NOT_FOUND` when it lacks the
-  skill. The name may use letters, digits and `_ . : -`, up to 100
-  characters.
+  `--safe-mode` turns off Qwen's own skill loading, so the server looks in
+  `.qwen/skills` and `.agents/skills`, first in `cwd`, then in your home
+  directory (`QWEN_HOME` replaces `~/.qwen`). It puts the text of `SKILL.md` in
+  the prompt. If no folder has the skill, Qwen tries its built-in skills and
+  answers `SKILL_NOT_FOUND` when it has none of that name. A skill can use the
+  other files in its folder only when the session can run shell commands. The
+  name may use letters, digits and `_ . : -`, up to 100 characters.
 - `json_schema` (object): the server checks the final reply message against
   the schema and returns the parsed value in `structured_output`. The reply
   must be bare JSON or one fenced `json` block. If the reply fails the check,
@@ -290,7 +296,7 @@ Claude Code adds the plugin name as a prefix to each plugin command.
 | --- | --- |
 | `/qwen-subagent:qwen [--digest] <task>` | Run `qwen_run` with the default task type. No digest unless you pass `--digest`. |
 | `/qwen-subagent:qwen-search [--digest] <question>` | Run a `search` turn and keep every source URL. No digest unless you pass `--digest`. |
-| `/qwen-subagent:qwen-review [--no-digest] [/skill] <target>` | Run a read-only `review` turn. Digest on unless you pass `--no-digest`. |
+| `/qwen-subagent:qwen-review [/skill] [--no-digest] <target>` | Run a `review` turn with a shell. Digest on unless you pass `--no-digest`. |
 | `/qwen-subagent:qwen-models` | List the live model ids. |
 
 The three task commands also accept `--model <value>` and `--effort <level>`.
@@ -298,13 +304,16 @@ The values go to `qwen_run` as `model` and `thought_level`, so the flag is
 `--effort` and the tool parameter is `thought_level`. Without a flag, the
 defaults apply. If you repeat a flag, the last one counts.
 
-`/qwen-subagent:qwen-review` runs in a read-only session, so it edits no file.
-It can name a skill before the target, for example
+`/qwen-subagent:qwen-review` runs in a read-write session, so that the review
+can run commands. It asks Qwen not to change the reviewed files. That is a
+request, not a lock. `allow_exec: false` turns the shell off. A direct
+`qwen_run` call with `task_type: "review"` stays read-only.
+
+The command can name a skill before the target, for example
 `/qwen-subagent:qwen-review /code-review src/acp.ts`. Claude passes only the
-name; Qwen reads the skill itself, from `~/.qwen/skills`, `.qwen/skills` or
-`.agents/skills`. With no skill, the command asks for a critique that lists
-verified bugs and risks, each with `file:line` evidence. Set `REVIEW_SKILL` to
-name a default skill. Skills are untested with this plugin. See
+name; the server loads the copy that Qwen would use. With no skill, the command
+asks for a critique that lists verified bugs and risks, each with `file:line`
+evidence. Set `REVIEW_SKILL` to name a default skill. See
 [Known limits](#known-limits-and-privacy).
 
 ### Examples
@@ -320,7 +329,7 @@ echoed code. `--model flash` picks the live model whose name or base id
 contains "flash", when exactly one does. The task suits a delegate because
 Qwen reads the whole tree and Claude's context sees only the short list. The
 default task type is `code`, so this session can edit files inside the working
-directory.
+directory and run shell commands.
 
 #### Look something up
 
@@ -385,18 +394,22 @@ reads `OPENAI_BASE_URL` and `OPENAI_MODEL`, and its own settings.
 
 - Qwen runs whatever the client approves.
 - Qwen asks about shell commands that it cannot classify as read-only. A
-  read-only session rejects them. A read-write session rejects them unless
-  `allow_exec` is on.
+  read-only session rejects them. A read-write session runs them unless
+  `allow_exec` is off or `deny_exec` is `true`.
 - A probe of 12 compound command forms found one write in plan mode: an
   approved `awk` call to `system()`. Treat Qwen's shell classifier as
   incomplete.
-- With `allow_exec` on, shell commands run with your full user rights.
+- `allow_exec` is on by default, for `code` turns and `qwen-review` too. Shell
+  commands run with your full user rights and can write outside `cwd`. Qwen may
+  then also read and search outside `cwd` with its own tools. Text in
+  the files that Qwen reads can steer it. Set `allow_exec` to `false` to turn
+  the shell off.
 - `cron_create` and similar tools ask with kind `other`. The server rejects
   that kind.
 - A 429 response surfaces after about 70 to 80 s. `qwen-settings.json` sets
   `maxRetries` to 0, so the 429 reaches the caller instead of a retry loop.
-- Qwen offers its `skill` tool under the shipped command. No recorded run
-  shows the `skill` parameter working, so treat it as untested.
+- The server finds a skill by its folder name, not by the `name` field in
+  `SKILL.md`. It does not search the skills of Qwen extensions.
 - The live smoke test has not run. See [docs/live-smoke.md](docs/live-smoke.md).
 
 The model can read any file you can read, and it can put key text into a
@@ -420,7 +433,7 @@ the environment of the server is fixed when it starts.
 | `cancel_grace_ms` | `QWEN_SUBAGENT_CANCEL_GRACE_MS` | `5000` | wait for a cancelled turn before the child is retired |
 | `review_skill` | `QWEN_SUBAGENT_REVIEW_SKILL` | none | skill for `review` turns that pass none |
 | `log_file` | `QWEN_SUBAGENT_LOG_FILE` | none | path of a JSONL lifecycle log; no log when unset |
-| `allow_exec` | `QWEN_SUBAGENT_ALLOW_EXEC` | off | `true` or `1` allows shell commands in read-write sessions |
+| `allow_exec` | `QWEN_SUBAGENT_ALLOW_EXEC` | on | shell commands in read-write sessions; `true` or `1` keeps them on, any other value turns them off |
 
 The plugin sets `QWEN_CODE_SYSTEM_SETTINGS_PATH` to `qwen-settings.json` in
 the plugin directory. That file sets `maxRetries` to 0. The server also sets

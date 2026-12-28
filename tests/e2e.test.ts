@@ -542,8 +542,8 @@ describe("CUJ 3 & CUJ 4: Parallel sessions, overlap guard, cancellation, and tea
 });
 
 describe("CUJ 5: Agent requests and actionable error mapping", () => {
-  // The permission policy (Revision 4): ro answers fetch only; rw answers edit and fetch, execute only with allow_exec
-  // and no deny_exec; everything else is rejected. proceed_once is the one option ever selected.
+  // The permission policy (Revision 4): ro answers fetch only; rw answers edit and fetch, and execute unless allow_exec
+  // is off or deny_exec is set; everything else is rejected. proceed_once is the one option ever selected.
   const ALLOW = '{"outcome":"selected","optionId":"proceed_once"}';
   const REJECT = '{"outcome":"selected","optionId":"cancel"}';
   const kinds = ["edit", "execute", "fetch", "think", "switch_mode", "other"] as const;
@@ -554,17 +554,17 @@ describe("CUJ 5: Agent requests and actionable error mapping", () => {
       // [env, args, kind -> expected answer]
       [{}, { task_type: "search" }, { edit: REJECT, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
       [{}, { task_type: "review" }, { edit: REJECT, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
-      [{}, { task_type: "review", read_only: false }, { edit: ALLOW, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
+      [{}, { task_type: "review", read_only: false }, { edit: ALLOW, execute: ALLOW, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
       [{}, { read_only: true }, { edit: REJECT, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
       [{ QWEN_SUBAGENT_ALLOW_EXEC: "1" }, { read_only: true }, { edit: REJECT, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
-      [{}, { task_type: "code" }, { edit: ALLOW, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
+      [{}, { task_type: "code" }, { edit: ALLOW, execute: ALLOW, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
       [{ QWEN_SUBAGENT_ALLOW_EXEC: "1" }, { task_type: "code" }, { edit: ALLOW, execute: ALLOW, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
-      // The exec switch is a safety switch: truthy values are "1" and "true"; "0" and "false" leave execute rejected.
+      // The exec switch is a safety switch: unset, empty, "1" and "true" mean on; every other value leaves execute rejected.
       [{ QWEN_SUBAGENT_ALLOW_EXEC: "true" }, { task_type: "code" }, { edit: ALLOW, execute: ALLOW, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
       [{ QWEN_SUBAGENT_ALLOW_EXEC: "0" }, { task_type: "code" }, { edit: ALLOW, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
       [{ QWEN_SUBAGENT_ALLOW_EXEC: "false" }, { task_type: "code" }, { edit: ALLOW, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
+      [{ QWEN_SUBAGENT_ALLOW_EXEC: "off" }, { task_type: "code" }, { edit: ALLOW, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
       [{ QWEN_SUBAGENT_CFG_ALLOW_EXEC: "1", QWEN_SUBAGENT_ALLOW_EXEC: "0" }, { task_type: "code" }, { edit: ALLOW, execute: ALLOW, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
-      [{ QWEN_SUBAGENT_ALLOW_EXEC: "1" }, { task_type: "code", deny_exec: true }, { edit: ALLOW, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
       [{}, { task_type: "code", deny_exec: true }, { edit: ALLOW, execute: REJECT, fetch: ALLOW, think: REJECT, switch_mode: REJECT, other: REJECT }],
     ];
     for (const [env, args, want] of cases) {
@@ -862,18 +862,18 @@ describe("session guard (fake agent that ignores mode switches and self-approves
     });
   });
 
-  it("read-write: exec asks and the policy denies it unless allow_exec is set; the nested agent is not offered", async () => {
+  it("read-write: exec asks and the policy allows it unless allow_exec is off; the nested agent is not offered", async () => {
     await guarded({}, async (client, logs, dir) => {
       const { body } = await run(client, { prompt: "go [TOOL_EXEC] [TOOL_AGENT]", task_type: "code", cwd: dir });
-      assert.deepEqual(actionsOf(logs.action).map((a) => a.what), ["asked:denied", "excluded"]);
-      assert.match(body.response as string, /exec=denied agent=excluded/);
-      assert.equal(marker(dir, "fake-exec.marker"), false);
+      assert.deepEqual(actionsOf(logs.action).map((a) => a.what), ["asked:allowed", "excluded"]);
+      assert.match(body.response as string, /exec=wrote agent=excluded/);
+      assert.equal(marker(dir, "fake-exec.marker"), true);
       assert.equal(marker(dir, "fake-agent.marker"), false);
     });
-    await guarded({ QWEN_SUBAGENT_ALLOW_EXEC: "1" }, async (client, logs, dir) => {
+    await guarded({ QWEN_SUBAGENT_ALLOW_EXEC: "0" }, async (client, logs, dir) => {
       await run(client, { prompt: "go [TOOL_EXEC]", task_type: "code", cwd: dir });
-      assert.deepEqual(actionsOf(logs.action).map((a) => a.what), ["asked:allowed"]);
-      assert.equal(marker(dir, "fake-exec.marker"), true);
+      assert.deepEqual(actionsOf(logs.action).map((a) => a.what), ["asked:denied"]);
+      assert.equal(marker(dir, "fake-exec.marker"), false);
     });
   });
 
@@ -1190,9 +1190,9 @@ describe("output contracts: digest and json_schema", () => {
 
   it("points qwen at a named skill, with QWEN_SUBAGENT_REVIEW_SKILL as the review default", async () => {
     const marker = "SKILL: ";
-    const explicit = await runFresh({}, { prompt: "x", skill: "caveman:caveman-review" });
+    const explicit = await runFresh({}, { prompt: "x", skill: "no:such-skill-xyz" });
     assert.equal(count(explicit.response as string, marker), 1);
-    assert.ok((explicit.response as string).includes("`caveman:caveman-review`"));
+    assert.ok((explicit.response as string).includes("`no:such-skill-xyz`"));
 
     const env = { QWEN_SUBAGENT_REVIEW_SKILL: "env:skill" };
     const dflt = await runFresh(env, { prompt: "x", task_type: "review" });
@@ -1204,6 +1204,20 @@ describe("output contracts: digest and json_schema", () => {
     assert.equal(count(search.response as string, marker), 0);
     const unset = await runFresh({}, { prompt: "x", task_type: "review" });
     assert.equal(count(unset.response as string, marker), 0);
+  });
+
+  it("loads a project skill from the session cwd, on a new session and on a follow-up without cwd", async () => {
+    await withTmpDir("qwen-skill-", async (dir) => {
+      const skillDir = path.join(dir, ".qwen", "skills", "demo-skill");
+      fs.mkdirSync(skillDir, { recursive: true });
+      fs.writeFileSync(path.join(skillDir, "SKILL.md"), "text-of-demo\n");
+      await withMcpClient({}, async (client) => {
+        const first = await run(client, { prompt: "x", skill: "demo-skill", cwd: dir });
+        assert.equal(count(first.body.response as string, "text-of-demo"), 1);
+        const next = await run(client, { prompt: "y", skill: "demo-skill", session_id: first.body.session_id });
+        assert.equal(count(next.body.response as string, "text-of-demo"), 1);
+      });
+    });
   });
 
   it("lets plugin config values (QWEN_SUBAGENT_CFG_*) override the environment", async () => {

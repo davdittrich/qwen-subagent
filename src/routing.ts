@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 
@@ -109,12 +111,33 @@ export function resolveSkill(
     : undefined;
 }
 
-export function appendSkillContract(prompt: string, skill: string | undefined): string {
+// The folders and the order in which Qwen itself looks for a skill. --safe-mode turns that lookup off.
+function findSkill(skill: string, cwd: string): { dir: string; text: string } | undefined {
+  const name = skill.slice(skill.lastIndexOf(":") + 1);
+  const home = os.homedir();
+  const bases = [
+    path.join(cwd, ".qwen"),
+    path.join(cwd, ".agents"),
+    path.resolve((process.env.QWEN_HOME || "~/.qwen").replace(/^~(?=$|[/\\])/, () => home)),
+    path.join(home, ".agents"),
+  ];
+  for (const base of bases) {
+    try {
+      const dir = fs.realpathSync(path.join(base, "skills", name));
+      return { dir, text: fs.readFileSync(path.join(dir, "SKILL.md"), "utf8") };
+    } catch {
+      // Not in this folder.
+    }
+  }
+  return undefined;
+}
+
+export function appendSkillContract(prompt: string, skill: string | undefined, cwd: string): string {
   if (!skill) return prompt;
-  return (
-    prompt +
-    `\n\n---\nSKILL: Follow your installed skill \`${skill}\` for this task. Read its SKILL.md and any file it points to; resolve relative paths against that skill's directory. Look in ~/.qwen/skills, .qwen/skills and .agents/skills. If you have no such skill, reply SKILL_NOT_FOUND and stop.`
-  );
+  const found = findSkill(skill, cwd);
+  return found
+    ? `${prompt}\n\n---\nSKILL: Follow the skill \`${skill}\` below for this task. It is already loaded. Its folder is ${found.dir}; resolve relative paths against it.\n\n${found.text}`
+    : `${prompt}\n\n---\nSKILL: Follow your installed skill \`${skill}\` for this task. If you have no such skill, reply SKILL_NOT_FOUND and stop.`;
 }
 
 export function appendOutputContract(
@@ -581,9 +604,9 @@ export function sessionMode(a: {
   return a.coldLoad ? "read-only" : "read-write";
 }
 
-// shell commands run in read-write sessions only when the user turns ALLOW_EXEC on ("1" or "true").
+// Shell commands run in read-write sessions unless the user turns ALLOW_EXEC off: unset, empty, "1" and "true" mean on.
 export const allowExec = (env: Record<string, string | undefined> = process.env): boolean =>
-  ["1", "true"].includes(readSetting("ALLOW_EXEC", env)?.trim().toLowerCase() ?? "");
+  ["", "1", "true"].includes(readSetting("ALLOW_EXEC", env)?.trim().toLowerCase() ?? "");
 
 export interface PermissionOption {
   optionId: string;
@@ -600,7 +623,8 @@ export function isInsideDir(dir: string, target: string): boolean {
 
 // The client policy, the second layer of the guard: read-only sessions answer fetch only; read-write sessions answer
 // edit only when editInside (every edit path lies inside the session cwd), fetch, and execute only with allowExec and
-// no denyExec. Everything else is rejected. Only an allow_once option is ever selected, never allow_always or an id
+// no denyExec. A session that may execute may also read and search outside the cwd, because a shell can do so anyway
+// and a skill reads its own folder. Everything else is rejected. Only an allow_once option is ever selected, never allow_always or an id
 // that starts with proceed_always.
 export function permissionDecision(
   kind: string,
@@ -610,7 +634,8 @@ export function permissionDecision(
   const rw = policy.sessionMode === "read-write";
   const allowed =
     kind === "fetch" ||
-    (rw && ((kind === "edit" && policy.editInside) || (kind === "execute" && policy.allowExec && !policy.denyExec)));
+    (rw && kind === "edit" && policy.editInside) ||
+    (rw && policy.allowExec && !policy.denyExec && ["execute", "read", "search"].includes(kind));
   const pick =
     (allowed &&
       options.find((o) => o.kind === "allow_once" && !o.optionId.startsWith("proceed_always"))) ||
