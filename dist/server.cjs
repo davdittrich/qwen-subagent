@@ -36662,7 +36662,7 @@ var import_node_path2 = __toESM(require("node:path"), 1);
 // package.json
 var package_default = {
   name: "qwen-subagent",
-  version: "0.2.0",
+  version: "0.3.0",
   description: "Run Qwen Code as multi-turn subagents for coding agents behind one MCP tool (qwen_run).",
   repository: "github:davdittrich/qwen-subagent",
   license: "MIT",
