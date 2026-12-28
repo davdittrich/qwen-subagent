@@ -34,9 +34,10 @@ describe("ACP child environment", () => {
   });
 
   // Revision 4: 429 only surfaces (instead of a retry for ever) with generationConfig.maxRetries 0.
-  it("points the child at the plugin-owned system settings with maxRetries 0", async () => {
+  // Qwen writes the file back, inside the plugin directory, when $version is missing or older than its own.
+  it("points the child at the plugin-owned system settings with maxRetries 0 and a $version", async () => {
     const seen = await dump({});
     assert.equal(typeof seen.settingsPath, "string");
-    assert.deepEqual(seen.settings, { model: { generationConfig: { maxRetries: 0 } } });
+    assert.deepEqual(seen.settings, { $version: 4, model: { generationConfig: { maxRetries: 0 } } });
   });
 });
