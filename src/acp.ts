@@ -139,8 +139,8 @@ interface ActiveTurnState {
   usage: Record<string, unknown> | null;
   // Index in responseChunks where the text after the last tool_call starts: the final message (Qwen chunks have no messageId).
   finalFrom: number;
-  // agent: this turn may start subagents (read-write with folder trust on).
-  policy: { sessionMode: SessionMode; allowExec: boolean; denyExec: boolean; agent: boolean };
+  // subagents: this turn may start subagents (read-write with folder trust on).
+  policy: { sessionMode: SessionMode; allowExec: boolean; denyExec: boolean; subagents: boolean };
   onProgress?: (info: ProgressInfo) => void;
   onOverflow: () => void;
 }
@@ -531,7 +531,7 @@ class ChildConn {
     const policy = {
       ...(turn?.policy ?? { sessionMode: "read-only" as const, allowExec: false, denyExec: true }),
       // Not with isolation: "worktree": Qwen runs `git worktree add`, and with it the repository's checkout hook.
-      agentCall: turn?.policy.agent === true && toolName === "agent" && input !== undefined && input.isolation === undefined,
+      agentCall: turn?.policy.subagents === true && toolName === "agent" && input !== undefined && input.isolation === undefined,
       editInside: turn !== undefined && editInsideCwd(p.toolCall?.locations, turn.cwd),
     };
     const kind = typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "";
@@ -970,8 +970,8 @@ export class AcpRunner {
       storedMode: cached?.mode ?? null,
       coldLoad: req.sessionId !== undefined && !cached,
     });
-    const agent = mode === "read-write" && folderTrustOn(systemSettingsPath());
-    const cmdParsed = parseAcpCmd(readSetting("ACP_CMD"), agent);
+    const subagents = mode === "read-write" && folderTrustOn(systemSettingsPath());
+    const cmdParsed = parseAcpCmd(readSetting("ACP_CMD"), subagents);
     if (!cmdParsed.ok) return fail("protocol_error", cmdParsed.message);
 
     if (cached && req.cwdExplicit !== undefined && req.cwdExplicit !== cached.cwd) {
@@ -1306,7 +1306,7 @@ export class AcpRunner {
         toolCallsCount: 0,
         usage: null,
         finalFrom: 0,
-        policy: { sessionMode: mode, allowExec: allowExec(), denyExec: req.denyExec, agent },
+        policy: { sessionMode: mode, allowExec: allowExec(), denyExec: req.denyExec, subagents },
         onProgress: opts.onProgress,
         onOverflow: () => {
           replyOverflowed = true;

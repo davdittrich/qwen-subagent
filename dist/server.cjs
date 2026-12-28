@@ -36929,9 +36929,9 @@ function folderTrustOn(settingsPath) {
     return false;
   }
 }
-function parseAcpCmd(raw, agent = false) {
+function parseAcpCmd(raw, subagents = false) {
   if (raw === void 0 || raw.trim().length === 0) {
-    return { ok: true, cmd: [...agent ? AGENT_ACP_CMD : DEFAULT_ACP_CMD] };
+    return { ok: true, cmd: [...subagents ? AGENT_ACP_CMD : DEFAULT_ACP_CMD] };
   }
   let parsed;
   try {
@@ -37490,7 +37490,7 @@ var ChildConn = class {
     const policy = {
       ...turn?.policy ?? { sessionMode: "read-only", allowExec: false, denyExec: true },
       // Not with isolation: "worktree": Qwen runs `git worktree add`, and with it the repository's checkout hook.
-      agentCall: turn?.policy.agent === true && toolName === "agent" && input2 !== void 0 && input2.isolation === void 0,
+      agentCall: turn?.policy.subagents === true && toolName === "agent" && input2 !== void 0 && input2.isolation === void 0,
       editInside: turn !== void 0 && editInsideCwd(p.toolCall?.locations, turn.cwd)
     };
     const kind = typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "";
@@ -37809,8 +37809,8 @@ var AcpRunner = class {
       storedMode: cached2?.mode ?? null,
       coldLoad: req.sessionId !== void 0 && !cached2
     });
-    const agent = mode === "read-write" && folderTrustOn(systemSettingsPath());
-    const cmdParsed = parseAcpCmd(readSetting("ACP_CMD"), agent);
+    const subagents = mode === "read-write" && folderTrustOn(systemSettingsPath());
+    const cmdParsed = parseAcpCmd(readSetting("ACP_CMD"), subagents);
     if (!cmdParsed.ok) return fail("protocol_error", cmdParsed.message);
     if (cached2 && req.cwdExplicit !== void 0 && req.cwdExplicit !== cached2.cwd) {
       return this.makeError(
@@ -38079,7 +38079,7 @@ var AcpRunner = class {
         toolCallsCount: 0,
         usage: null,
         finalFrom: 0,
-        policy: { sessionMode: mode, allowExec: allowExec(), denyExec: req.denyExec, agent },
+        policy: { sessionMode: mode, allowExec: allowExec(), denyExec: req.denyExec, subagents },
         onProgress: opts.onProgress,
         onOverflow: () => {
           replyOverflowed = true;

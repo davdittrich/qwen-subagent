@@ -380,10 +380,10 @@ export function folderTrustOn(settingsPath: string): boolean {
 
 export function parseAcpCmd(
   raw: string | undefined,
-  agent = false,
+  subagents = false,
 ): { ok: true; cmd: string[] } | { ok: false; message: string } {
   if (raw === undefined || raw.trim().length === 0) {
-    return { ok: true, cmd: [...(agent ? AGENT_ACP_CMD : DEFAULT_ACP_CMD)] };
+    return { ok: true, cmd: [...(subagents ? AGENT_ACP_CMD : DEFAULT_ACP_CMD)] };
   }
   let parsed: unknown;
   try {
@@ -637,9 +637,10 @@ export function isInsideDir(dir: string, target: string): boolean {
 
 // The client policy, the second layer of the guard: read-only sessions answer fetch only; read-write sessions answer
 // edit only when editInside (every edit path lies inside the session cwd), fetch, execute only with allowExec and
-// no denyExec, and the `other` request that agentCall marks as the start of a subagent. A session that may execute may also read and search outside the cwd, because a shell can do so anyway
-// and a skill reads its own folder. Everything else is rejected. Only an allow_once option is ever selected, never allow_always or an id
-// that starts with proceed_always.
+// no denyExec, and the `other` request that agentCall marks as the start of a subagent. A session that may execute may
+// also read and search outside the cwd, because a shell can do so anyway and a skill reads its own folder. Everything
+// else is rejected. Only an allow_once option is ever selected, never allow_always or an id that starts with
+// proceed_always.
 export function permissionDecision(
   kind: string,
   options: readonly PermissionOption[],
