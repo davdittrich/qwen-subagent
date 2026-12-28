@@ -16,6 +16,7 @@ import {
   ERROR_HINTS,
   appendOutputContract,
   appendSkillContract,
+  findSkill,
   readSetting,
   resolveSkill,
   parseJsonReply,
@@ -84,26 +85,17 @@ describe("skill pointer", () => {
     assert.equal(resolveSkill(undefined, "a b`c", "review"), undefined);
   });
 
-  const nowhere = path.join(os.tmpdir(), "qwen-no-such-project");
-
-  it("asks for an installed skill by name, with the SKILL_NOT_FOUND rule, when no skill folder has it", () => {
-    const out = appendSkillContract("p", "no:such-skill-xyz", nowhere);
-    assert.ok(out.startsWith("p\n\n---\nSKILL: "));
-    assert.ok(out.includes("`no:such-skill-xyz`"));
-    assert.ok(out.includes("SKILL_NOT_FOUND"));
-    assert.equal(appendSkillContract("p", undefined, nowhere), "p");
-  });
-
   // --safe-mode turns off Qwen's own skill loading, so the server finds the skill where Qwen would.
   it("puts the text of a found skill in the prompt: project before user, .qwen before .agents, any plugin prefix", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "qwen skills-"));
     const [project, home, qwenHome] = ["project", "home", "home/custom"].map((d) => path.join(root, d)) as [string, string, string];
     const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, QWEN_HOME: process.env.QWEN_HOME };
-    const text = () => appendSkillContract("p", "plug:demo-skill", project).match(/text-of-(\S+)/)?.[1];
+    const text = () => appendSkillContract("p", findSkill("plug:demo-skill", project)).match(/text-of-(\S+)/)?.[1];
     try {
       process.env.HOME = process.env.USERPROFILE = home;
       delete process.env.QWEN_HOME;
-      assert.equal(text(), undefined);
+      assert.equal(findSkill("demo-skill", project), undefined);
+      assert.equal(appendSkillContract("p", undefined), "p");
       // From the last place in Qwen's order to the first: each new copy wins over the ones before it.
       const places: Array<[string, string]> = [
         ["user-agents", path.join(home, ".agents")],
@@ -118,7 +110,7 @@ describe("skill pointer", () => {
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, "SKILL.md"), `text-of-${label}\n`);
         assert.equal(text(), label);
-        assert.ok(appendSkillContract("p", "demo-skill", project).includes(fs.realpathSync(dir)), label);
+        assert.ok(appendSkillContract("p", findSkill("demo-skill", project)).includes(fs.realpathSync(dir)), label);
       }
     } finally {
       for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);

@@ -27,6 +27,7 @@ import {
   appendOutputContract,
   appendSkillContract,
   readSetting,
+  findSkill,
   resolveSkill,
   type QwenRunError,
   type QwenRunSuccess,
@@ -959,6 +960,19 @@ export class AcpRunner {
       );
     }
 
+    const effectiveTaskType: TaskType | null = req.sessionId
+      ? req.taskTypeExplicit ?? cached?.taskType ?? null
+      : req.effectiveTaskTypeDefault;
+    const skillName = resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType);
+    const skillCwd = cached?.cwd ?? req.cwdNormalized;
+    const skill = skillName ? findSkill(skillName, skillCwd) : undefined;
+    if (skillName && !skill) {
+      return fail(
+        "invalid_request",
+        `SKILL_NOT_FOUND: no skill "${skillName}" in .qwen/skills or .agents/skills, in ${skillCwd} or the home directory.`,
+      );
+    }
+
     if (req.sessionId) {
       if (this.activeSessions.has(req.sessionId)) {
         return this.makeError(
@@ -1110,7 +1124,6 @@ export class AcpRunner {
       };
 
       let sessionId: string;
-      let effectiveTaskType: TaskType | null;
       let live: LiveConfig;
       let modelPick: { requested?: string; direct?: string };
       let thoughtMode: ThoughtMode;
@@ -1120,8 +1133,7 @@ export class AcpRunner {
 
       if (!req.sessionId) {
         // Turn 1: session/new
-        effectiveTaskType = req.effectiveTaskTypeDefault;
-        turnPrompt = buildTurn1Prompt(req.prompt, effectiveTaskType);
+        turnPrompt = buildTurn1Prompt(req.prompt, req.effectiveTaskTypeDefault);
 
         const newRes = await raceWithAbort(
           withAuth(() =>
@@ -1155,7 +1167,6 @@ export class AcpRunner {
       } else if (cached && cached.conn === conn) {
         // Warm cached follow-up
         sessionId = req.sessionId;
-        effectiveTaskType = req.taskTypeExplicit ?? cached.taskType;
 
         live = {
           currentModel: cached.model,
@@ -1169,9 +1180,6 @@ export class AcpRunner {
       } else {
         // Crash recovery or cold uncached session/load
         sessionId = req.sessionId;
-        effectiveTaskType = cached
-          ? req.taskTypeExplicit ?? cached.taskType
-          : req.taskTypeExplicit ?? null;
         const loadCwd = cached?.cwd ?? req.cwdNormalized;
 
         conn.replayingSessions.add(sessionId);
@@ -1290,11 +1298,7 @@ export class AcpRunner {
           {
             type: "text",
             text: appendOutputContract(
-              appendSkillContract(
-                turnPrompt,
-                resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType),
-                cached?.cwd ?? req.cwdNormalized,
-              ),
+              appendSkillContract(turnPrompt, skill),
               req.digest,
               req.json?.schema,
             ),

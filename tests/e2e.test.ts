@@ -1188,34 +1188,64 @@ describe("output contracts: digest and json_schema", () => {
     });
   });
 
-  it("points qwen at a named skill, with QWEN_SUBAGENT_REVIEW_SKILL as the review default", async () => {
-    const marker = "SKILL: ";
-    const explicit = await runFresh({}, { prompt: "x", skill: "no:such-skill-xyz" });
-    assert.equal(count(explicit.response as string, marker), 1);
-    assert.ok((explicit.response as string).includes("`no:such-skill-xyz`"));
+  const addSkill = (project: string, name: string) => {
+    const dir = path.join(project, ".qwen", "skills", name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "SKILL.md"), `text-of-${name}\n`);
+    return dir;
+  };
 
-    const env = { QWEN_SUBAGENT_REVIEW_SKILL: "env:skill" };
-    const dflt = await runFresh(env, { prompt: "x", task_type: "review" });
-    assert.ok((dflt.response as string).includes("`env:skill`"));
-    const win = await runFresh(env, { prompt: "x", task_type: "review", skill: "a:b" });
-    assert.ok((win.response as string).includes("`a:b`"));
-    assert.ok(!(win.response as string).includes("env:skill"));
-    const search = await runFresh(env, { prompt: "x", task_type: "search" });
-    assert.equal(count(search.response as string, marker), 0);
-    const unset = await runFresh({}, { prompt: "x", task_type: "review" });
-    assert.equal(count(unset.response as string, marker), 0);
+  it("loads a skill from the session cwd, with QWEN_SUBAGENT_REVIEW_SKILL as the review default", async () => {
+    await withTmpDir("qwen-skill-", async (cwd) => {
+      addSkill(cwd, "named");
+      addSkill(cwd, "dflt");
+      await withMcpClient({ QWEN_SUBAGENT_REVIEW_SKILL: "env:dflt" }, async (client) => {
+        const skillsIn = async (args: Record<string, unknown>) => {
+          const { body } = await run(client, { prompt: "x", ...args });
+          return { sid: body.session_id, skills: (body.response as string).match(/text-of-\w+/g) ?? [] };
+        };
+        const first = await skillsIn({ cwd, skill: "a:named" });
+        assert.deepEqual(first.skills, ["text-of-named"]);
+        // A follow-up without cwd looks in the cwd of its session.
+        assert.deepEqual((await skillsIn({ session_id: first.sid, skill: "named" })).skills, ["text-of-named"]);
+        const review = await skillsIn({ cwd, task_type: "review" });
+        assert.deepEqual(review.skills, ["text-of-dflt"]);
+        assert.deepEqual((await skillsIn({ session_id: review.sid })).skills, ["text-of-dflt"]);
+        assert.deepEqual((await skillsIn({ cwd, task_type: "review", skill: "named" })).skills, ["text-of-named"]);
+        assert.deepEqual((await skillsIn({ cwd, task_type: "search" })).skills, []);
+      });
+    });
   });
 
-  it("loads a project skill from the session cwd, on a new session and on a follow-up without cwd", async () => {
-    await withTmpDir("qwen-skill-", async (dir) => {
-      const skillDir = path.join(dir, ".qwen", "skills", "demo-skill");
-      fs.mkdirSync(skillDir, { recursive: true });
-      fs.writeFileSync(path.join(skillDir, "SKILL.md"), "text-of-demo\n");
-      await withMcpClient({}, async (client) => {
-        const first = await run(client, { prompt: "x", skill: "demo-skill", cwd: dir });
-        assert.equal(count(first.body.response as string, "text-of-demo"), 1);
-        const next = await run(client, { prompt: "y", skill: "demo-skill", session_id: first.body.session_id });
-        assert.equal(count(next.body.response as string, "text-of-demo"), 1);
+  it("returns SKILL_NOT_FOUND for an unknown skill before it starts Qwen", async () => {
+    // This command cannot start: a call that reaches it returns qwen_missing.
+    const env = { QWEN_SUBAGENT_ACP_CMD: JSON.stringify(["/nonexistent/qwen"]), QWEN_SUBAGENT_REVIEW_SKILL: "env:no-such-skill" };
+    await withMcpClient(env, async (client) => {
+      for (const [args, name] of [
+        [{ skill: "a:no-such-skill" }, "a:no-such-skill"],
+        [{ task_type: "review" }, "env:no-such-skill"],
+      ] as const) {
+        const { res, body } = await run(client, { prompt: "x", ...args });
+        assert.equal(res.isError, true);
+        assert.equal(body.error_code, "invalid_request", JSON.stringify(body));
+        assert.ok((body.message as string).startsWith(`SKILL_NOT_FOUND: no skill "${name}"`), body.message as string);
+      }
+      assert.equal((await run(client, { prompt: "x" })).body.error_code, "qwen_missing");
+    });
+  });
+
+  it("keeps a session usable after SKILL_NOT_FOUND on a follow-up", async () => {
+    await withTmpDir("qwen-skill-", async (cwd) => {
+      const dir = addSkill(cwd, "dflt");
+      await withMcpClient({ QWEN_SUBAGENT_REVIEW_SKILL: "dflt" }, async (client) => {
+        const { body: first } = await run(client, { prompt: "x", task_type: "review", cwd });
+        const session_id = first.session_id;
+        fs.rmSync(dir, { recursive: true });
+        const { body: missing } = await run(client, { prompt: "x", session_id });
+        assert.equal(missing.error_code, "invalid_request", JSON.stringify(missing));
+        assert.equal(missing.session_id, session_id);
+        const { res, body } = await run(client, { prompt: "x", session_id, task_type: "search" });
+        assert.equal(res.isError, false, JSON.stringify(body));
       });
     });
   });
@@ -1225,8 +1255,7 @@ describe("output contracts: digest and json_schema", () => {
       { QWEN_SUBAGENT_REVIEW_SKILL: "env:skill", QWEN_SUBAGENT_CFG_REVIEW_SKILL: "cfg:skill" },
       { prompt: "x", task_type: "review" },
     );
-    assert.ok((skill.response as string).includes("`cfg:skill`"));
-    assert.ok(!(skill.response as string).includes("env:skill"));
+    assert.match(skill.message as string, /"cfg:skill"/);
 
     // env command is bogus; only the config command can start a child
     const viaCfg = await runFresh(

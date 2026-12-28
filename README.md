@@ -256,10 +256,10 @@ whose `cwd` differs from the session's `cwd` returns `invalid_request`.
   `--safe-mode` turns off Qwen's own skill loading, so the server looks in
   `.qwen/skills` and `.agents/skills`, first in `cwd`, then in your home
   directory (`QWEN_HOME` replaces `~/.qwen`). It puts the text of `SKILL.md` in
-  the prompt. If no folder has the skill, Qwen tries its built-in skills and
-  answers `SKILL_NOT_FOUND` when it has none of that name. A skill can use the
-  other files in its folder only when the session can run shell commands. The
-  name may use letters, digits and `_ . : -`, up to 100 characters.
+  the prompt. If no folder has the skill, the call returns `invalid_request`
+  and its message starts with `SKILL_NOT_FOUND`. A skill can use the other files
+  in its folder only when the session can run shell commands. The name may use
+  letters, digits and `_ . : -`, up to 100 characters.
 - `json_schema` (object): the server checks the final reply message against
   the schema and returns the parsed value in `structured_output`. The reply
   must be bare JSON or one fenced `json` block. If the reply fails the check,
@@ -380,7 +380,7 @@ reads `OPENAI_BASE_URL` and `OPENAI_MODEL`, and its own settings.
 
 | Code | When |
 | --- | --- |
-| `invalid_request` | bad input, a `thought_level` outside the live list, a `cwd` that differs from the session's, a `session_id` that Qwen does not know |
+| `invalid_request` | bad input, a `thought_level` outside the live list, a `cwd` that differs from the session's, a `session_id` that Qwen does not know, a `skill` that does not exist (the message starts with `SKILL_NOT_FOUND`) |
 | `qwen_missing` | the command is not found on `PATH` |
 | `auth_required` | no credentials, or the endpoint rejected the key (401) |
 | `model_not_found` | no model matches, or more than one matches; the message lists the live ids |
@@ -409,7 +409,8 @@ reads `OPENAI_BASE_URL` and `OPENAI_MODEL`, and its own settings.
 - A 429 response surfaces after about 70 to 80 s. `qwen-settings.json` sets
   `maxRetries` to 0, so the 429 reaches the caller instead of a retry loop.
 - The server finds a skill by its folder name, not by the `name` field in
-  `SKILL.md`. It does not search the skills of Qwen extensions.
+  `SKILL.md`. It does not search the skills of Qwen extensions or the skills
+  built into Qwen.
 - The live smoke test has not run. See [docs/live-smoke.md](docs/live-smoke.md).
 
 The model can read any file you can read, and it can put key text into a

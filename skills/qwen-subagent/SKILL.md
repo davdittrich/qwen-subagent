@@ -49,8 +49,8 @@ Prefer native `Read`, `Grep`, or `WebSearch` for small local lookups.
 - Pass `cwd` with the absolute project root on a new session.
 - Pass `digest: true` for findings with `file:line` and no file echoes.
 - Pass `skill` to make Qwen follow one of its skills. A skill that needs
-  scripts or other files of its folder also needs `read_only: false`. The reply
-  is `SKILL_NOT_FOUND` when the skill does not exist.
+  scripts or other files of its folder also needs `read_only: false`. An
+  unknown skill returns `invalid_request` with `SKILL_NOT_FOUND`.
 - Pass `json_schema` to get a checked `structured_output`. The plugin checks
   the reply. A mismatch returns `schema_mismatch` and keeps the session.
 - On `auth_required`: set `OPENAI_API_KEY`, `OPENAI_BASE_URL` and

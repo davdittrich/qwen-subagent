@@ -111,8 +111,10 @@ export function resolveSkill(
     : undefined;
 }
 
+export type Skill = { name: string; dir: string; text: string };
+
 // The folders and the order in which Qwen itself looks for a skill. --safe-mode turns that lookup off.
-function findSkill(skill: string, cwd: string): { dir: string; text: string } | undefined {
+export function findSkill(skill: string, cwd: string): Skill | undefined {
   const name = skill.slice(skill.lastIndexOf(":") + 1);
   const home = os.homedir();
   const bases = [
@@ -124,7 +126,7 @@ function findSkill(skill: string, cwd: string): { dir: string; text: string } | 
   for (const base of bases) {
     try {
       const dir = fs.realpathSync(path.join(base, "skills", name));
-      return { dir, text: fs.readFileSync(path.join(dir, "SKILL.md"), "utf8") };
+      return { name: skill, dir, text: fs.readFileSync(path.join(dir, "SKILL.md"), "utf8") };
     } catch {
       // Not in this folder.
     }
@@ -132,12 +134,10 @@ function findSkill(skill: string, cwd: string): { dir: string; text: string } | 
   return undefined;
 }
 
-export function appendSkillContract(prompt: string, skill: string | undefined, cwd: string): string {
-  if (!skill) return prompt;
-  const found = findSkill(skill, cwd);
-  return found
-    ? `${prompt}\n\n---\nSKILL: Follow the skill \`${skill}\` below for this task. It is already loaded. Its folder is ${found.dir}; resolve relative paths against it.\n\n${found.text}`
-    : `${prompt}\n\n---\nSKILL: Follow your installed skill \`${skill}\` for this task. If you have no such skill, reply SKILL_NOT_FOUND and stop.`;
+export function appendSkillContract(prompt: string, skill: Skill | undefined): string {
+  return skill
+    ? `${prompt}\n\n---\nSKILL: Follow the skill \`${skill.name}\` below for this task. It is already loaded. Its folder is ${skill.dir}; resolve relative paths against it.\n\n${skill.text}`
+    : prompt;
 }
 
 export function appendOutputContract(

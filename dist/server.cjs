@@ -36732,24 +36732,19 @@ function findSkill(skill, cwd) {
   for (const base of bases) {
     try {
       const dir = import_node_fs.default.realpathSync(import_node_path.default.join(base, "skills", name));
-      return { dir, text: import_node_fs.default.readFileSync(import_node_path.default.join(dir, "SKILL.md"), "utf8") };
+      return { name: skill, dir, text: import_node_fs.default.readFileSync(import_node_path.default.join(dir, "SKILL.md"), "utf8") };
     } catch {
     }
   }
   return void 0;
 }
-function appendSkillContract(prompt, skill, cwd) {
-  if (!skill) return prompt;
-  const found = findSkill(skill, cwd);
-  return found ? `${prompt}
+function appendSkillContract(prompt, skill) {
+  return skill ? `${prompt}
 
 ---
-SKILL: Follow the skill \`${skill}\` below for this task. It is already loaded. Its folder is ${found.dir}; resolve relative paths against it.
+SKILL: Follow the skill \`${skill.name}\` below for this task. It is already loaded. Its folder is ${skill.dir}; resolve relative paths against it.
 
-${found.text}` : `${prompt}
-
----
-SKILL: Follow your installed skill \`${skill}\` for this task. If you have no such skill, reply SKILL_NOT_FOUND and stop.`;
+${skill.text}` : prompt;
 }
 function appendOutputContract(prompt, digest, jsonSchema) {
   let out = digest ? prompt + DIGEST_CONTRACT : prompt;
@@ -37793,6 +37788,16 @@ var AcpRunner = class {
         "No cwd was given, and this server runs in its own plugin directory. Pass cwd with the absolute path of the project."
       );
     }
+    const effectiveTaskType = req.sessionId ? req.taskTypeExplicit ?? cached2?.taskType ?? null : req.effectiveTaskTypeDefault;
+    const skillName = resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType);
+    const skillCwd = cached2?.cwd ?? req.cwdNormalized;
+    const skill = skillName ? findSkill(skillName, skillCwd) : void 0;
+    if (skillName && !skill) {
+      return fail(
+        "invalid_request",
+        `SKILL_NOT_FOUND: no skill "${skillName}" in .qwen/skills or .agents/skills, in ${skillCwd} or the home directory.`
+      );
+    }
     if (req.sessionId) {
       if (this.activeSessions.has(req.sessionId)) {
         return this.makeError(
@@ -37908,7 +37913,6 @@ var AcpRunner = class {
         }
       };
       let sessionId;
-      let effectiveTaskType;
       let live;
       let modelPick;
       let thoughtMode;
@@ -37916,8 +37920,7 @@ var AcpRunner = class {
       let reapply = false;
       let turnPrompt = req.prompt;
       if (!req.sessionId) {
-        effectiveTaskType = req.effectiveTaskTypeDefault;
-        turnPrompt = buildTurn1Prompt(req.prompt, effectiveTaskType);
+        turnPrompt = buildTurn1Prompt(req.prompt, req.effectiveTaskTypeDefault);
         const newRes = await raceWithAbort(
           withAuth(
             () => liveConn.request("session/new", { cwd: req.cwdNormalized, mcpServers: [] })
@@ -37945,7 +37948,6 @@ var AcpRunner = class {
         errSid = null;
       } else if (cached2 && cached2.conn === conn) {
         sessionId = req.sessionId;
-        effectiveTaskType = req.taskTypeExplicit ?? cached2.taskType;
         live = {
           currentModel: cached2.model,
           currentThoughtLevel: cached2.thoughtLevel,
@@ -37956,7 +37958,6 @@ var AcpRunner = class {
         errSid = sessionId;
       } else {
         sessionId = req.sessionId;
-        effectiveTaskType = cached2 ? req.taskTypeExplicit ?? cached2.taskType : req.taskTypeExplicit ?? null;
         const loadCwd = cached2?.cwd ?? req.cwdNormalized;
         conn.replayingSessions.add(sessionId);
         let loadRes;
@@ -38061,11 +38062,7 @@ var AcpRunner = class {
           {
             type: "text",
             text: appendOutputContract(
-              appendSkillContract(
-                turnPrompt,
-                resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType),
-                cached2?.cwd ?? req.cwdNormalized
-              ),
+              appendSkillContract(turnPrompt, skill),
               req.digest,
               req.json?.schema
             )
@@ -38275,7 +38272,7 @@ var tool = server.registerTool(
       ),
       digest: external_exports.boolean().optional().describe("Append a digest contract: findings with file:line, no file echoes."),
       skill: external_exports.string().optional().describe(
-        "Name of a Qwen skill: a folder in .qwen/skills or .agents/skills, in cwd or the home directory. Review turns default to the REVIEW_SKILL setting. Qwen replies SKILL_NOT_FOUND if it lacks the skill."
+        "Name of a Qwen skill: a folder in .qwen/skills or .agents/skills, in cwd or the home directory. Review turns default to the REVIEW_SKILL setting. An unknown skill returns invalid_request."
       ),
       json_schema: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe(
         "JSON Schema the reply must match; parsed value in structured_output, else error schema_mismatch."
