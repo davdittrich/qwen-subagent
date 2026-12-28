@@ -37490,7 +37490,7 @@ var ChildConn = class {
     const policy = {
       ...turn?.policy ?? { sessionMode: "read-only", allowExec: false, denyExec: true },
       // Not with isolation: "worktree": Qwen runs `git worktree add`, and with it the repository's checkout hook.
-      agentCall: turn?.policy.subagents === true && toolName === "agent" && input2 !== void 0 && input2.isolation === void 0,
+      agentCall: turn?.policy.subagents === true && toolName === "agent" && input2 != null && input2.isolation === void 0,
       editInside: turn !== void 0 && editInsideCwd(p.toolCall?.locations, turn.cwd)
     };
     const kind = typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "";

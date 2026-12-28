@@ -884,6 +884,7 @@ describe("session guard (fake agent that ignores mode switches and self-approves
         (await run(client, { prompt: `[PERM_TOOL:${tool} ${input}]`, task_type: "code", cwd: dir })).body.response as string;
       assert.match(await ask("agent", "{}"), /proceed_once/);
       assert.match(await ask("agent", '{"isolation":"worktree"}'), /"cancel"/);
+      assert.match(await ask("agent", "null"), /"cancel"/);
       assert.match(await ask("cron_create", "{}"), /"cancel"/);
     });
   });

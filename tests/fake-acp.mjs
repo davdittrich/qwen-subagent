@@ -483,7 +483,7 @@ rl.on("line", async (line) => {
   }
 
   // [PERM_TOOL:<name> <json rawInput>]: ask as an MCP tool does (kind "other", no locations) and report the outcome.
-  const mcp = promptText.match(/\[PERM_TOOL:(\S+) (\{.*\})\]/);
+  const mcp = promptText.match(/\[PERM_TOOL:(\S+) (\{.*\}|null)\]/);
   if (mcp) {
     const res = await sendInboundRequest("session/request_permission", {
       sessionId: sid,
