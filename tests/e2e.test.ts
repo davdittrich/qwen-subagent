@@ -862,18 +862,63 @@ describe("session guard (fake agent that ignores mode switches and self-approves
     });
   });
 
-  it("read-write: exec asks and the policy allows it unless allow_exec is off; the nested agent is not offered", async () => {
+  it("read-write: exec asks and the policy allows it unless allow_exec is off; the agent tool is allowed", async () => {
     await guarded({}, async (client, logs, dir) => {
       const { body } = await run(client, { prompt: "go [TOOL_EXEC] [TOOL_AGENT]", task_type: "code", cwd: dir });
-      assert.deepEqual(actionsOf(logs.action).map((a) => a.what), ["asked:allowed", "excluded"]);
-      assert.match(body.response as string, /exec=wrote agent=excluded/);
+      assert.deepEqual(actionsOf(logs.action).map((a) => a.what), ["asked:allowed", "asked:allowed"]);
+      assert.match(body.response as string, /exec=wrote agent=wrote/);
       assert.equal(marker(dir, "fake-exec.marker"), true);
-      assert.equal(marker(dir, "fake-agent.marker"), false);
+      assert.equal(marker(dir, "fake-agent.marker"), true);
+      assert.deepEqual(lines(logs.argv).map((l) => JSON.parse(l)), [routing.AGENT_ACP_CMD.slice(1)]);
     });
     await guarded({ QWEN_SUBAGENT_ALLOW_EXEC: "0" }, async (client, logs, dir) => {
       await run(client, { prompt: "go [TOOL_EXEC]", task_type: "code", cwd: dir });
       assert.deepEqual(actionsOf(logs.action).map((a) => a.what), ["asked:denied"]);
       assert.equal(marker(dir, "fake-exec.marker"), false);
+    });
+  });
+
+  it("read-write: of the `other` requests only a plain agent launch is allowed", async () => {
+    await guarded({}, async (client, _logs, dir) => {
+      const ask = async (tool: string, input: string) =>
+        (await run(client, { prompt: `[PERM_TOOL:${tool} ${input}]`, task_type: "code", cwd: dir })).body.response as string;
+      assert.match(await ask("agent", "{}"), /proceed_once/);
+      assert.match(await ask("agent", '{"isolation":"worktree"}'), /"cancel"/);
+      assert.match(await ask("cron_create", "{}"), /"cancel"/);
+    });
+  });
+
+  it("read-write without folder trust in the settings file: Qwen starts without the agent tool", async () => {
+    await withTmpDir("qwen-trust-off-", async (tmp) => {
+      const settings = path.join(tmp, "settings.json");
+      fs.writeFileSync(settings, "{}");
+      await guarded({ QWEN_CODE_SYSTEM_SETTINGS_PATH: settings }, async (client, logs, dir) => {
+        const { body } = await run(client, { prompt: "go [TOOL_AGENT] [PERM_TOOL:agent {}]", task_type: "code", cwd: dir });
+        assert.match(body.response as string, /"cancel"[^]*agent=excluded/);
+        assert.deepEqual(lines(logs.argv).map((l) => JSON.parse(l)), [routing.DEFAULT_ACP_CMD.slice(1)]);
+      });
+    });
+  });
+
+  it("starts another child for the other argv, retires the old one and loads the session", async () => {
+    await withTmpDir("qwen-argv-", async (tmp) => {
+      await guarded({ FAKE_ACP_STATE_FILE: path.join(tmp, "state.json") }, async (client, logs, dir) => {
+        const first = await run(client, { prompt: "hi", task_type: "search", cwd: dir });
+        const sid = first.body.session_id as string;
+        const pidOf = (body: Record<string, unknown>) => (body.response as string).match(/pid=(\d+)/)![1]!;
+        const second = await run(client, { prompt: "go", session_id: sid, task_type: "code" });
+        const third = await run(client, { prompt: "again", session_id: sid });
+        const fourth = await run(client, { prompt: "back", session_id: sid, task_type: "search" });
+        assert.equal(fourth.res.isError, false, JSON.stringify(fourth.body));
+        assert.equal(pidOf(third.body), pidOf(second.body), "the same argv keeps the child");
+        assert.equal(new Set([first, second, fourth].map((r) => pidOf(r.body))).size, 3);
+        assert.deepEqual(
+          lines(logs.argv).map((l) => JSON.parse(l)),
+          [routing.DEFAULT_ACP_CMD, routing.AGENT_ACP_CMD, routing.DEFAULT_ACP_CMD].map((c) => c.slice(1)),
+        );
+        assert.equal(lines(logs.methods).filter((m) => m === "session/load").length, 2);
+        assert.throws(() => process.kill(Number(pidOf(second.body)), 0), "the retired child is gone");
+      });
     });
   });
 

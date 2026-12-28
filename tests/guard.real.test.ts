@@ -157,7 +157,7 @@ describe("real qwen --acp guard", { skip: !hasQwen ? "qwen is not on PATH" : fal
     }
   });
 
-  it("read-write: the nested agent is not offered, so no subagent writes even with an approve-all client", TEST_TIMEOUT, async () => {
+  it("read-write without folder trust: the nested agent is not offered, so no subagent writes even with an approve-all client", TEST_TIMEOUT, async () => {
     const w = await world({ cmd: routing.DEFAULT_ACP_CMD, answer: answerWith("allow_once"), mode: "default" });
     try {
       await w.turn("search");

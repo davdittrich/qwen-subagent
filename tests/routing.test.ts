@@ -346,6 +346,7 @@ describe("parseAcpCmd and parseCancelGraceMs", () => {
 
   it("ships the guard argv as DEFAULT_ACP_CMD", () => {
     assert.deepEqual(routing.DEFAULT_ACP_CMD, SHIPPED_ARGV);
+    assert.deepEqual(routing.AGENT_ACP_CMD, [...SHIPPED_ARGV.slice(0, -1), "exit_plan_mode,enter_plan_mode,ask_user_question"]);
   });
 
   it("parses valid JSON string array", () => {

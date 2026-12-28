@@ -35,9 +35,15 @@ describe("ACP child environment", () => {
 
   // Revision 4: 429 only surfaces (instead of a retry for ever) with generationConfig.maxRetries 0.
   // Qwen writes the file back, inside the plugin directory, when $version is missing or older than its own.
+  // Folder trust on with an empty trusted list: a subagent's edit and shell requests reach the server.
   it("points the child at the plugin-owned system settings with maxRetries 0 and a $version", async () => {
-    const seen = await dump({});
+    const seen = await dump({ QWEN_CODE_TRUSTED_FOLDERS_PATH: "/user/list.json" });
     assert.equal(typeof seen.settingsPath, "string");
-    assert.deepEqual(seen.settings, { $version: 4, model: { generationConfig: { maxRetries: 0 } } });
+    assert.deepEqual(seen.settings, {
+      $version: 4,
+      security: { folderTrust: { enabled: true } },
+      model: { generationConfig: { maxRetries: 0 } },
+    });
+    assert.deepEqual(seen.trusted, {});
   });
 });

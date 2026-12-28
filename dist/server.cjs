@@ -36921,9 +36921,17 @@ var DEFAULT_ACP_CMD = [
   "--exclude-tools",
   "agent,exit_plan_mode,enter_plan_mode,ask_user_question"
 ];
-function parseAcpCmd(raw) {
+var AGENT_ACP_CMD = DEFAULT_ACP_CMD.map((arg) => arg.replace(/^agent,/, ""));
+function folderTrustOn(settingsPath) {
+  try {
+    return JSON.parse(import_node_fs.default.readFileSync(settingsPath, "utf8")).security?.folderTrust?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+function parseAcpCmd(raw, agent = false) {
   if (raw === void 0 || raw.trim().length === 0) {
-    return { ok: true, cmd: [...DEFAULT_ACP_CMD] };
+    return { ok: true, cmd: [...agent ? AGENT_ACP_CMD : DEFAULT_ACP_CMD] };
   }
   let parsed;
   try {
@@ -37072,7 +37080,7 @@ function isInsideDir(dir, target) {
 }
 function permissionDecision(kind, options, policy) {
   const rw = policy.sessionMode === "read-write";
-  const allowed = kind === "fetch" || rw && kind === "edit" && policy.editInside || rw && policy.allowExec && !policy.denyExec && ["execute", "read", "search"].includes(kind);
+  const allowed = kind === "fetch" || rw && kind === "edit" && policy.editInside || rw && kind === "other" && policy.agentCall === true || rw && policy.allowExec && !policy.denyExec && ["execute", "read", "search"].includes(kind);
   const pick2 = allowed && options.find((o) => o.kind === "allow_once" && !o.optionId.startsWith("proceed_always")) || options.find((o) => o.kind === "reject_once");
   return pick2 ? { outcome: "selected", optionId: pick2.optionId } : { outcome: "cancelled" };
 }
@@ -37133,6 +37141,7 @@ var MAX_TOOL_CALLS = 1e3;
 var CLOSING_WAIT_MS = 3e3;
 var SHUTTING_DOWN = "Server is shutting down.";
 var AUTH_PENDING = /* @__PURE__ */ Symbol("auth_pending");
+var systemSettingsPath = () => process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH ?? import_node_path2.default.join(__dirname, "..", "qwen-settings.json");
 async function raceAbort(signal, promise2) {
   return new Promise((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
@@ -37184,6 +37193,7 @@ var ProtocolVersionError = class extends Error {
 };
 var ChildConn = class {
   child;
+  cmdKey;
   pid;
   readyPromise;
   closedPromise;
@@ -37209,6 +37219,7 @@ var ChildConn = class {
   resolveClosed;
   closedSettled = false;
   constructor(cmd, onProtocolFatal, onUnexpectedExit) {
+    this.cmdKey = JSON.stringify(cmd);
     this.onProtocolFatal = onProtocolFatal;
     this.onUnexpectedExit = onUnexpectedExit;
     this.closedPromise = new Promise((resolve) => {
@@ -37227,8 +37238,9 @@ var ChildConn = class {
           Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_PLUGIN_"))
         ),
         // maxRetries 0: a 429 surfaces as JSON-RPC code 429 instead of a retry for ever (qw-s3a-429-sysenv.ndjson).
-        // The plugin sets the variable; the fallback is the file next to dist/.
-        QWEN_CODE_SYSTEM_SETTINGS_PATH: process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH ?? import_node_path2.default.join(__dirname, "..", "qwen-settings.json"),
+        QWEN_CODE_SYSTEM_SETTINGS_PATH: systemSettingsPath(),
+        // An empty list, always: a folder that the user trusts would let subagents edit without asking.
+        QWEN_CODE_TRUSTED_FOLDERS_PATH: import_node_path2.default.join(__dirname, "..", "qwen-trusted-folders.json"),
         // A server that this child starts, directly or through another agent, hides its tool.
         QWEN_SUBAGENT_DEPTH: "1"
       },
@@ -37473,14 +37485,17 @@ var ChildConn = class {
       (o) => typeof o?.optionId === "string" && typeof o?.kind === "string"
     );
     const turn = typeof p.sessionId === "string" ? this.activeTurns.get(p.sessionId) : void 0;
+    const toolName = p.toolCall?._meta?.toolName;
+    const input2 = p.toolCall?.rawInput;
     const policy = {
       ...turn?.policy ?? { sessionMode: "read-only", allowExec: false, denyExec: true },
+      // Not with isolation: "worktree": Qwen runs `git worktree add`, and with it the repository's checkout hook.
+      agentCall: turn?.policy.agent === true && toolName === "agent" && input2 !== void 0 && input2.isolation === void 0,
       editInside: turn !== void 0 && editInsideCwd(p.toolCall?.locations, turn.cwd)
     };
     const kind = typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "";
     const outcome = permissionDecision(kind, options, policy);
     const allowed = outcome.outcome === "selected" && options.some((o) => o.optionId === outcome.optionId && o.kind === "allow_once");
-    const toolName = p.toolCall?._meta?.toolName;
     if (!allowed) turn?.refused.add(typeof toolName === "string" ? toolName : kind || "unknown");
     return outcome;
   }
@@ -37627,7 +37642,19 @@ var AcpRunner = class {
     if (!sessionId) return null;
     return this.sessions.has(sessionId) ? sessionId : null;
   }
+  // One live child. A child with another argv is retired for good: loaded back into it, a session would lose the
+  // turns made elsewhere. A retired child finishes its running turns first.
+  retireOtherArgv(cmd) {
+    const active = this.activeChild;
+    if (!active || active.cmdKey === JSON.stringify(cmd)) return;
+    this.retireConn(active);
+    if (active.activeCount === 0) {
+      this.logEvent("kill", { pid: active.pid ?? null });
+      active.kill(1e3);
+    }
+  }
   acquireChild(cmd) {
+    this.retireOtherArgv(cmd);
     const active = this.activeChild;
     if (active && !active.closing && !active.retired) return active;
     const conn = new ChildConn(
@@ -37776,7 +37803,14 @@ var AcpRunner = class {
     const req = validated.value;
     const fail = (code, message) => this.makeError(code, message, this.getSessionIdForError(req.sessionId), null, startTime);
     const cached2 = req.sessionId ? this.sessions.get(req.sessionId) : void 0;
-    const cmdParsed = parseAcpCmd(readSetting("ACP_CMD"));
+    const mode = sessionMode({
+      readOnly: req.readOnly,
+      taskTypeExplicit: req.taskTypeExplicit,
+      storedMode: cached2?.mode ?? null,
+      coldLoad: req.sessionId !== void 0 && !cached2
+    });
+    const agent = mode === "read-write" && folderTrustOn(systemSettingsPath());
+    const cmdParsed = parseAcpCmd(readSetting("ACP_CMD"), agent);
     if (!cmdParsed.ok) return fail("protocol_error", cmdParsed.message);
     if (cached2 && req.cwdExplicit !== void 0 && req.cwdExplicit !== cached2.cwd) {
       return this.makeError(
@@ -37859,6 +37893,7 @@ var AcpRunner = class {
       }
     };
     try {
+      this.retireOtherArgv(cmdParsed.cmd);
       if (cached2?.conn && cached2.conn.closing) {
         waitingOnPreReadyAbort = true;
         const closed = await raceWithAbort(
@@ -37994,12 +38029,6 @@ var AcpRunner = class {
         live = info;
         thoughtMode = cached2 ? "cached_followup" : "cold_load";
       }
-      const mode = sessionMode({
-        readOnly: req.readOnly,
-        taskTypeExplicit: req.taskTypeExplicit,
-        storedMode: cached2?.mode ?? null,
-        coldLoad: req.sessionId !== void 0 && !cached2
-      });
       const modelRes = modelPick.direct !== void 0 ? { ok: true, model: modelPick.direct } : resolveModel(modelPick.requested, conn.liveModels);
       if (!modelRes.ok) {
         logTurnEnd(errSid, modelRes.error_code);
@@ -38050,7 +38079,7 @@ var AcpRunner = class {
         toolCallsCount: 0,
         usage: null,
         finalFrom: 0,
-        policy: { sessionMode: mode, allowExec: allowExec(), denyExec: req.denyExec },
+        policy: { sessionMode: mode, allowExec: allowExec(), denyExec: req.denyExec, agent },
         onProgress: opts.onProgress,
         onOverflow: () => {
           replyOverflowed = true;
@@ -38257,7 +38286,7 @@ var tool = server.registerTool(
   "qwen_run",
   {
     title: "Run Qwen Subagent",
-    description: "Run a Qwen Code subagent via qwen --acp. It can read files and search the web. A read-write session (code by default) can also edit files inside the session cwd; every edit is approved by this server. It can also run shell commands, unless the user turned off the allow_exec setting or the call sets deny_exec: true. A read-only session (search and review by default, or read_only: true) runs in plan mode and rejects every edit and every execute request; Qwen may still run read-only shell commands such as ls without asking. There is no OS sandbox. An unknown session_id (for example after a server restart) runs read-only; a call that sets task_type overrides the stored mode. Reuse session_id for warm multi-turn follow-ups.",
+    description: "Run a Qwen Code subagent via qwen --acp. It can read files and search the web. A read-write session (code by default) can also edit files inside the session cwd; every edit is approved by this server. It can also run shell commands, unless the user turned off the allow_exec setting or the call sets deny_exec: true. It can also start Qwen subagents, under the same limits. A read-only session (search and review by default, or read_only: true) runs in plan mode and rejects every edit and every execute request; Qwen may still run read-only shell commands such as ls without asking. There is no OS sandbox. An unknown session_id (for example after a server restart) runs read-only; a call that sets task_type overrides the stored mode. Reuse session_id for warm multi-turn follow-ups.",
     inputSchema: {
       prompt: external_exports.string().describe("Task instruction for the Qwen subagent (non-empty)."),
       session_id: external_exports.string().optional().describe(
