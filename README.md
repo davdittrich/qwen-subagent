@@ -1,16 +1,15 @@
 # qwen-subagent
 
 `qwen-subagent` is a plugin for Claude Code, Codex, agy and pi. It lets your
-coding agent delegate a task to Qwen Code through one MCP tool, `qwen_run`. It
-needs Node.js 20 or newer, the `qwen` CLI on your `PATH` and Qwen credentials.
+coding agent delegate a task to Qwen Code through one MCP tool, `qwen_run`.
 
 The plugin adds four slash commands: `/qwen-subagent:qwen`,
 `/qwen-subagent:qwen-search`, `/qwen-subagent:qwen-review` and
 `/qwen-subagent:qwen-models`. The agent hands a task to Qwen, reads the answer
 and picks up the same Qwen session on a later turn.
 
-The server starts one `qwen --acp` child process. It speaks the Agent Client
-Protocol (ACP) to that child over stdio. One child serves all sessions.
+The server speaks the Agent Client Protocol (ACP) over stdio to a `qwen --acp`
+child process.
 
 The live smoke test has not run, because the build machine has no Qwen
 credentials. The checks that remain are in
@@ -21,8 +20,7 @@ What you get:
 - Three task types (`search`, `review` and `code`), each with its own session
   mode.
 - Read-only sessions for `search` and `review` calls, and a read-write session
-  for code. The `qwen-review` command uses a read-write session, so that a
-  review can run commands.
+  for code. The `qwen-review` command also uses a read-write session.
 - Multi-turn sessions that recover after a child crash.
 - On a timeout, the partial reply comes back with the error.
 - `digest` for short findings, and `json_schema` for replies that the server
@@ -71,8 +69,8 @@ codex plugin add qwen-subagent@qwen-subagent
 ```
 
 Codex passes only listed environment variables to a server. The plugin lists
-its own settings, the `OPENAI_*` variables that Qwen Code reads and the proxy
-variables.
+its own settings, the `*_SUBAGENT_DEPTH` variables, `QWEN_HOME`, the `OPENAI_*`
+variables that Qwen Code reads and the proxy variables.
 
 `codex exec` cannot ask you for permission and cancels the call. For such runs,
 allow the tool in `~/.codex/config.toml`:
@@ -101,12 +99,11 @@ pi install git:github.com/davdittrich/qwen-subagent
 ### In every agent
 
 - Pass `cwd`, the absolute path of your project, when you start a session.
-  Codex and agy start the server in the plugin directory. There, a call without
-  `cwd` returns `invalid_request`.
+  Codex and agy start the server in the plugin directory, so they need it. See
+  [Sessions](#sessions).
 - The skill `qwen-subagent` tells the agent when and how to call `qwen_run`.
-  The slash commands work in Claude Code, Qwen Code and pi.
-- Plugin options exist only in Claude Code. In the other agents, set the
-  `QWEN_SUBAGENT_<NAME>` variables before you start the agent. See
+  The slash commands work in Claude Code and pi.
+- Plugin options exist only in Claude Code. See
   [Configuration](#configuration).
 
 ## How a call runs
@@ -124,8 +121,7 @@ pi install git:github.com/davdittrich/qwen-subagent
    first, and the next call starts a fresh child.
 4. **Reply shaping.** The server adds the `digest`, `skill` and `json_schema`
    instructions to each prompt. A new `search` session also gets a line that
-   asks for web search and source URLs. With `json_schema`, the server checks
-   the reply and returns `schema_mismatch` when the check fails.
+   asks for web search and source URLs.
 
 ## Models
 
@@ -205,9 +201,9 @@ The plugin sets `QWEN_CODE_SYSTEM_SETTINGS_PATH`, which replaces the system
 settings file (on Linux `/etc/qwen-code/settings.json`). Rules in that file do
 not apply.
 
-Plan mode alone does not stop shell writes. In one probe, Qwen asked before it
-ran an `awk` command, and an approving client let it create a file. The
-server rejects `execute` in read-only sessions for that reason. Qwen runs plain
+Plan mode alone does not stop shell writes (see
+[Known limits](#known-limits-and-privacy)). The server rejects `execute` in
+read-only sessions for that reason. Qwen runs plain
 read-only commands such as `ls` without asking.
 
 The child inherits the server's environment, except keys that start with
@@ -253,15 +249,16 @@ whose `cwd` differs from the session's `cwd` returns `invalid_request`.
 - `digest` (boolean): the reply holds findings with `file:line` and no copied
   file text.
 - `skill` (string): one or more Qwen skills, as `skill` or `plugin:skill`,
-  separated by spaces or commas.
+  separated by spaces or commas. A leading `/` or `$` is allowed. The server
+  ignores the `plugin:` part.
   `--safe-mode` turns off Qwen's own skill loading, so the server looks in
   `.qwen/skills` and `.agents/skills`, first in `cwd`, then in your home
   directory (`QWEN_HOME` replaces `~/.qwen`). It puts the text of each
   `SKILL.md` in the prompt, in your order. If a skill is in no folder, the call
-  returns `invalid_request`. Its message starts with `SKILL_NOT_FOUND` and names
-  every missing skill. A skill can use the other files
-  in its folder only when the session can run shell commands. A name may use
-  letters, digits and `_ . : -`, up to 100 characters.
+  returns `invalid_request` before it sends anything to Qwen. The message starts
+  with `SKILL_NOT_FOUND` and names every missing skill. A skill can use the
+  other files in its folder only when the session can run shell commands. A
+  name may use letters, digits and `_ . : -`, up to 100 characters.
 - `json_schema` (object): the server checks the final reply message against
   the schema and returns the parsed value in `structured_output`. The reply
   must be bare JSON or one fenced `json` block. If the reply fails the check,
@@ -287,8 +284,9 @@ A successful result has these fields:
 | `structured_output` | the parsed reply; only with `json_schema` |
 
 An error result has `error_code`, `message`, `hint`, `session_id`, `usage`
-and `duration_ms`. A `timeout` also carries `partial_response`. A
-`schema_mismatch` also carries `tool_errors`, and `tool_calls` with `verbose`.
+and `duration_ms`. A `timeout` also carries `partial_response`. An error after
+the prompt started can also carry `tool_errors`, `warnings` and, with
+`verbose`, `tool_calls`.
 
 ## Slash commands
 
@@ -312,20 +310,21 @@ request, not a lock. `allow_exec: false` turns the shell off. A direct
 `qwen_run` call with `task_type: "review"` stays read-only.
 
 With no skill, the command asks for a critique that lists verified bugs and
-risks, each with `file:line` evidence. Set `REVIEW_SKILL` to name default
-skills. See [Known limits](#known-limits-and-privacy).
+risks, each with `file:line` evidence. Set `REVIEW_SKILL` to add default
+skills to that request. See [Known limits](#known-limits-and-privacy).
 
 ### Skills in a command
 
 The task, search and review commands take any number of skills before the text,
 for example `/qwen-subagent:qwen-review /kaizen /good-code src/acp.ts`. Any
-skill that Qwen has will do. Qwen follows them in the order you typed. A skill
-typed before the command stays with the agent you type in.
+skill in a [Qwen skill folder](#output-control) will do. Qwen follows them in
+the order you typed. A skill typed before the command stays with the agent you
+type in.
 
 - Claude Code removes typed skills from a command's arguments. A hook of this
-  plugin, a small Node script that runs on each prompt, reads them from the
-  line you typed. If you turn hooks off, name the skills in words.
-- Qwen Code and pi pass the whole line to the command.
+  plugin, the Node script `typed-skills.mjs`, runs on each prompt and reads them
+  from the line you typed. If you turn hooks off, name the skills in words.
+- pi passes the whole line to the command.
 - Codex and agy have no plugin commands. Name the skills in your request: "Let
   Qwen review src/acp.ts with the skills kaizen and good-code."
 - End a directory target of one part with a slash, such as `/tmp/`. Without it,
@@ -361,8 +360,8 @@ source URL as Qwen wrote it and adds none.
 /qwen-subagent:qwen-review --no-digest src/routing.ts: for each input validateRequest accepts, name one value that could crash it, and write a failing test for it.
 ```
 
-With no skill token, the built-in critique prompt applies. A `REVIEW_SKILL`
-setting replaces it with that skill. `--no-digest` lets Qwen return the test
+This call names no skill, so the built-in critique prompt applies.
+`--no-digest` lets Qwen return the test
 code and its reasoning in full, which a digest would cut.
 
 #### Find the model ids
@@ -373,8 +372,7 @@ code and its reasoning in full, which a digest would cut.
 
 The command asks `qwen_run` for a model name that cannot match, then prints the
 live ids from the `model_not_found` message. Use one as the `--model` value, or
-use a part of its name. A wrong value returns `model_not_found` with the same
-list.
+use a part of its name.
 
 ## Authentication
 
@@ -426,7 +424,6 @@ reads `OPENAI_BASE_URL` and `OPENAI_MODEL`, and its own settings.
 - The server finds a skill by its folder name, not by the `name` field in
   `SKILL.md`. It does not search the skills of Qwen extensions or the skills
   built into Qwen.
-- The live smoke test has not run. See [docs/live-smoke.md](docs/live-smoke.md).
 
 The model can read any file you can read, and it can put key text into a
 reply. The server redacts the value of `OPENAI_API_KEY` from error messages and
@@ -452,9 +449,9 @@ the environment of the server is fixed when it starts.
 | `allow_exec` | `QWEN_SUBAGENT_ALLOW_EXEC` | on | shell commands in read-write sessions; `true` or `1` keeps them on, any other value turns them off |
 
 The plugin sets `QWEN_CODE_SYSTEM_SETTINGS_PATH` to `qwen-settings.json` in
-the plugin directory. That file sets `maxRetries` to 0. The server also sets
-`QWEN_SUBAGENT_DEPTH=1` for Qwen Code, which hides `qwen_run` inside a delegated
-task.
+the plugin directory. That file sets `$version` to 4, so that Qwen does not
+rewrite it. The server also sets `QWEN_SUBAGENT_DEPTH=1` for Qwen Code (see
+[Install](#install)).
 
 ## Tested versions
 
