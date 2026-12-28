@@ -36677,6 +36677,9 @@ var package_default = {
     ],
     skills: [
       "./skills"
+    ],
+    prompts: [
+      "./commands/*.md"
     ]
   },
   scripts: {
@@ -36715,10 +36718,11 @@ var ERROR_HINTS = {
 };
 var DIGEST_CONTRACT = "\n\n---\nOUTPUT CONTRACT (digest): Return ONLY a compressed digest \u2014 key findings, decisions, and file:line references. Do NOT echo file contents or restate the input. Omit preamble and narration.\n";
 var SKILL_NAME = /^[A-Za-z0-9_.:-]{1,100}$/;
-function resolveSkill(requested, envReviewSkill, effectiveTaskType) {
-  if (requested) return requested;
-  const fallback = envReviewSkill?.trim();
-  return effectiveTaskType === "review" && fallback && SKILL_NAME.test(fallback) ? fallback : void 0;
+function parseSkills(value) {
+  return [...new Set(value.split(/[\s,]+/).filter(Boolean).map((name) => name.replace(/^[/$]/, "")))];
+}
+function resolveSkills(requested, envReviewSkill, effectiveTaskType) {
+  return requested ?? (effectiveTaskType === "review" ? parseSkills(envReviewSkill ?? "") : []);
 }
 function findSkill(skill, cwd) {
   const name = skill.slice(skill.lastIndexOf(":") + 1);
@@ -36739,12 +36743,12 @@ function findSkill(skill, cwd) {
   return void 0;
 }
 function appendSkillContract(prompt, skill) {
-  return skill ? `${prompt}
+  return `${prompt}
 
 ---
 SKILL: Follow the skill \`${skill.name}\` below for this task. It is already loaded. Its folder is ${skill.dir}; resolve relative paths against it.
 
-${skill.text}` : prompt;
+${skill.text}`;
 }
 function appendOutputContract(prompt, digest, jsonSchema) {
   let out = digest ? prompt + DIGEST_CONTRACT : prompt;
@@ -36860,8 +36864,9 @@ function validateRequest(raw) {
   if (obj.digest !== void 0 && typeof obj.digest !== "boolean") {
     return invalidError("digest must be a boolean when set.");
   }
-  if (obj.skill !== void 0 && (typeof obj.skill !== "string" || !SKILL_NAME.test(obj.skill))) {
-    return invalidError("skill must match [A-Za-z0-9_.:-], 1-100 characters, when set.");
+  const skills = typeof obj.skill === "string" ? parseSkills(obj.skill) : void 0;
+  if (obj.skill !== void 0 && !(skills?.length && skills.every((name) => SKILL_NAME.test(name)))) {
+    return invalidError("skill must hold one or more names of [A-Za-z0-9_.:-], 1-100 characters each, when set.");
   }
   let json2;
   if (obj.json_schema !== void 0) {
@@ -36902,7 +36907,7 @@ function validateRequest(raw) {
       denyExec: obj.deny_exec ?? false,
       timeoutMs,
       digest: obj.digest ?? false,
-      skill: obj.skill,
+      skills,
       json: json2
     }
   };
@@ -37789,13 +37794,18 @@ var AcpRunner = class {
       );
     }
     const effectiveTaskType = req.sessionId ? req.taskTypeExplicit ?? cached2?.taskType ?? null : req.effectiveTaskTypeDefault;
-    const skillName = resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType);
     const skillCwd = cached2?.cwd ?? req.cwdNormalized;
-    const skill = skillName ? findSkill(skillName, skillCwd) : void 0;
-    if (skillName && !skill) {
+    const skills = [];
+    const missing = [];
+    for (const name of resolveSkills(req.skills, readSetting("REVIEW_SKILL"), effectiveTaskType)) {
+      const found = findSkill(name, skillCwd);
+      if (!found) missing.push(`"${name}"`);
+      else if (!skills.some(({ dir }) => dir === found.dir)) skills.push(found);
+    }
+    if (missing.length) {
       return fail(
         "invalid_request",
-        `SKILL_NOT_FOUND: no skill "${skillName}" in .qwen/skills or .agents/skills, in ${skillCwd} or the home directory.`
+        `SKILL_NOT_FOUND: no skill ${missing.join(", ")} in .qwen/skills or .agents/skills, in ${skillCwd} or the home directory.`
       );
     }
     if (req.sessionId) {
@@ -38062,7 +38072,7 @@ var AcpRunner = class {
           {
             type: "text",
             text: appendOutputContract(
-              appendSkillContract(turnPrompt, skill),
+              skills.reduce(appendSkillContract, turnPrompt),
               req.digest,
               req.json?.schema
             )
@@ -38272,7 +38282,7 @@ var tool = server.registerTool(
       ),
       digest: external_exports.boolean().optional().describe("Append a digest contract: findings with file:line, no file echoes."),
       skill: external_exports.string().optional().describe(
-        "Name of a Qwen skill: a folder in .qwen/skills or .agents/skills, in cwd or the home directory. Review turns default to the REVIEW_SKILL setting. An unknown skill returns invalid_request."
+        "One or more Qwen skills, separated by spaces, to follow in that order: folders in .qwen/skills or .agents/skills, in cwd or the home directory. Pass every skill the user names for Qwen. Review turns default to the REVIEW_SKILL setting. An unknown skill returns invalid_request."
       ),
       json_schema: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe(
         "JSON Schema the reply must match; parsed value in structured_output, else error schema_mismatch."

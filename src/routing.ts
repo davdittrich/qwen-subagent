@@ -32,7 +32,7 @@ export interface ValidatedRequest {
   denyExec: boolean;
   timeoutMs?: number;
   digest: boolean;
-  skill?: string;
+  skills?: string[];
   json?: {
     schema: Record<string, unknown>;
     validate: (input: unknown) => { valid: boolean; errorMessage?: string };
@@ -99,16 +99,18 @@ const DIGEST_CONTRACT =
 
 const SKILL_NAME = /^[A-Za-z0-9_.:-]{1,100}$/;
 
-export function resolveSkill(
-  requested: string | undefined,
+// One or more names, separated by spaces or commas, also as typed (/name, $name).
+export function parseSkills(value: string): string[] {
+  return [...new Set(value.split(/[\s,]+/).filter(Boolean).map((name) => name.replace(/^[/$]/, "")))];
+}
+
+export function resolveSkills(
+  requested: string[] | undefined,
   envReviewSkill: string | undefined,
   effectiveTaskType: TaskType | null,
-): string | undefined {
-  if (requested) return requested;
-  const fallback = envReviewSkill?.trim();
-  return effectiveTaskType === "review" && fallback && SKILL_NAME.test(fallback)
-    ? fallback
-    : undefined;
+): string[] {
+  // A bad name in the setting stays in the list, so that it is reported as not found.
+  return requested ?? (effectiveTaskType === "review" ? parseSkills(envReviewSkill ?? "") : []);
 }
 
 export type Skill = { name: string; dir: string; text: string };
@@ -134,10 +136,8 @@ export function findSkill(skill: string, cwd: string): Skill | undefined {
   return undefined;
 }
 
-export function appendSkillContract(prompt: string, skill: Skill | undefined): string {
-  return skill
-    ? `${prompt}\n\n---\nSKILL: Follow the skill \`${skill.name}\` below for this task. It is already loaded. Its folder is ${skill.dir}; resolve relative paths against it.\n\n${skill.text}`
-    : prompt;
+export function appendSkillContract(prompt: string, skill: Skill): string {
+  return `${prompt}\n\n---\nSKILL: Follow the skill \`${skill.name}\` below for this task. It is already loaded. Its folder is ${skill.dir}; resolve relative paths against it.\n\n${skill.text}`;
 }
 
 export function appendOutputContract(
@@ -293,8 +293,9 @@ export function validateRequest(
   if (obj.digest !== undefined && typeof obj.digest !== "boolean") {
     return invalidError("digest must be a boolean when set.");
   }
-  if (obj.skill !== undefined && (typeof obj.skill !== "string" || !SKILL_NAME.test(obj.skill))) {
-    return invalidError("skill must match [A-Za-z0-9_.:-], 1-100 characters, when set.");
+  const skills = typeof obj.skill === "string" ? parseSkills(obj.skill) : undefined;
+  if (obj.skill !== undefined && !(skills?.length && skills.every((name) => SKILL_NAME.test(name)))) {
+    return invalidError("skill must hold one or more names of [A-Za-z0-9_.:-], 1-100 characters each, when set.");
   }
 
   let json: ValidatedRequest["json"];
@@ -347,7 +348,7 @@ export function validateRequest(
       denyExec: obj.deny_exec ?? false,
       timeoutMs,
       digest: obj.digest ?? false,
-      skill: obj.skill,
+      skills,
       json,
     },
   };

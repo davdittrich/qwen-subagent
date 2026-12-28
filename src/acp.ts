@@ -28,7 +28,8 @@ import {
   appendSkillContract,
   readSetting,
   findSkill,
-  resolveSkill,
+  resolveSkills,
+  type Skill,
   type QwenRunError,
   type QwenRunSuccess,
   type ErrorCode,
@@ -963,13 +964,18 @@ export class AcpRunner {
     const effectiveTaskType: TaskType | null = req.sessionId
       ? req.taskTypeExplicit ?? cached?.taskType ?? null
       : req.effectiveTaskTypeDefault;
-    const skillName = resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType);
     const skillCwd = cached?.cwd ?? req.cwdNormalized;
-    const skill = skillName ? findSkill(skillName, skillCwd) : undefined;
-    if (skillName && !skill) {
+    const skills: Skill[] = [];
+    const missing: string[] = [];
+    for (const name of resolveSkills(req.skills, readSetting("REVIEW_SKILL"), effectiveTaskType)) {
+      const found = findSkill(name, skillCwd);
+      if (!found) missing.push(`"${name}"`);
+      else if (!skills.some(({ dir }) => dir === found.dir)) skills.push(found);
+    }
+    if (missing.length) {
       return fail(
         "invalid_request",
-        `SKILL_NOT_FOUND: no skill "${skillName}" in .qwen/skills or .agents/skills, in ${skillCwd} or the home directory.`,
+        `SKILL_NOT_FOUND: no skill ${missing.join(", ")} in .qwen/skills or .agents/skills, in ${skillCwd} or the home directory.`,
       );
     }
 
@@ -1298,7 +1304,7 @@ export class AcpRunner {
           {
             type: "text",
             text: appendOutputContract(
-              appendSkillContract(turnPrompt, skill),
+              skills.reduce(appendSkillContract, turnPrompt),
               req.digest,
               req.json?.schema,
             ),

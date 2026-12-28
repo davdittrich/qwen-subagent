@@ -1213,22 +1213,25 @@ describe("output contracts: digest and json_schema", () => {
         assert.deepEqual((await skillsIn({ session_id: review.sid })).skills, ["text-of-dflt"]);
         assert.deepEqual((await skillsIn({ cwd, task_type: "review", skill: "named" })).skills, ["text-of-named"]);
         assert.deepEqual((await skillsIn({ cwd, task_type: "search" })).skills, []);
+        const both = ["text-of-named", "text-of-dflt"];
+        assert.deepEqual((await skillsIn({ cwd, task_type: "search", skill: "named a:dflt a:named" })).skills, both);
       });
     });
   });
 
-  it("returns SKILL_NOT_FOUND for an unknown skill before it starts Qwen", async () => {
+  it("returns SKILL_NOT_FOUND with every unknown skill before it starts Qwen", async () => {
     // This command cannot start: a call that reaches it returns qwen_missing.
     const env = { QWEN_SUBAGENT_ACP_CMD: JSON.stringify(["/nonexistent/qwen"]), QWEN_SUBAGENT_REVIEW_SKILL: "env:no-such-skill" };
     await withMcpClient(env, async (client) => {
       for (const [args, name] of [
-        [{ skill: "a:no-such-skill" }, "a:no-such-skill"],
-        [{ task_type: "review" }, "env:no-such-skill"],
+        [{ skill: "a:no-such-skill" }, '"a:no-such-skill"'],
+        [{ skill: "none-1 none-2" }, '"none-1", "none-2"'],
+        [{ task_type: "review" }, '"env:no-such-skill"'],
       ] as const) {
         const { res, body } = await run(client, { prompt: "x", ...args });
         assert.equal(res.isError, true);
         assert.equal(body.error_code, "invalid_request", JSON.stringify(body));
-        assert.ok((body.message as string).startsWith(`SKILL_NOT_FOUND: no skill "${name}"`), body.message as string);
+        assert.ok((body.message as string).startsWith(`SKILL_NOT_FOUND: no skill ${name} in `), body.message as string);
       }
       assert.equal((await run(client, { prompt: "x" })).body.error_code, "qwen_missing");
     });

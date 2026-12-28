@@ -18,7 +18,8 @@ import {
   appendSkillContract,
   findSkill,
   readSetting,
-  resolveSkill,
+  resolveSkills,
+  parseSkills,
   parseJsonReply,
   checkJsonReply,
   sessionMode,
@@ -77,12 +78,17 @@ describe("readSetting", () => {
 
 describe("skill pointer", () => {
   it("resolves an explicit skill first, then the env default for review only", () => {
-    assert.equal(resolveSkill("a:b", "x:y", "review"), "a:b");
-    assert.equal(resolveSkill(undefined, "x:y", "review"), "x:y");
-    assert.equal(resolveSkill(undefined, "x:y", "search"), undefined);
-    assert.equal(resolveSkill(undefined, undefined, "review"), undefined);
-    assert.equal(resolveSkill(undefined, "  ", "review"), undefined);
-    assert.equal(resolveSkill(undefined, "a b`c", "review"), undefined);
+    assert.deepEqual(resolveSkills(["a:b"], "x:y", "review"), ["a:b"]);
+    assert.deepEqual(resolveSkills(undefined, "x:y z", "review"), ["x:y", "z"]);
+    assert.deepEqual(resolveSkills(undefined, "x:y", "search"), []);
+    assert.deepEqual(resolveSkills(undefined, undefined, "review"), []);
+    assert.deepEqual(resolveSkills(undefined, "  ", "review"), []);
+    assert.deepEqual(resolveSkills(undefined, "a b@c", "review"), ["a", "b@c"]);
+  });
+
+  it("reads one or more names in order, as a user of any host types them", () => {
+    assert.deepEqual(parseSkills("a:b-c_d.e"), ["a:b-c_d.e"]);
+    assert.deepEqual(parseSkills(" /kaizen, $good-code\nx:y kaizen "), ["kaizen", "good-code", "x:y"]);
   });
 
   // --safe-mode turns off Qwen's own skill loading, so the server finds the skill where Qwen would.
@@ -90,12 +96,11 @@ describe("skill pointer", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "qwen skills-"));
     const [project, home, qwenHome] = ["project", "home", "home/custom"].map((d) => path.join(root, d)) as [string, string, string];
     const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, QWEN_HOME: process.env.QWEN_HOME };
-    const text = () => appendSkillContract("p", findSkill("plug:demo-skill", project)).match(/text-of-(\S+)/)?.[1];
+    const text = () => findSkill("plug:demo-skill", project)?.text.match(/text-of-(\S+)/)?.[1];
     try {
       process.env.HOME = process.env.USERPROFILE = home;
       delete process.env.QWEN_HOME;
       assert.equal(findSkill("demo-skill", project), undefined);
-      assert.equal(appendSkillContract("p", undefined), "p");
       // From the last place in Qwen's order to the first: each new copy wins over the ones before it.
       const places: Array<[string, string]> = [
         ["user-agents", path.join(home, ".agents")],
@@ -110,7 +115,7 @@ describe("skill pointer", () => {
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, "SKILL.md"), `text-of-${label}\n`);
         assert.equal(text(), label);
-        assert.ok(appendSkillContract("p", findSkill("demo-skill", project)).includes(fs.realpathSync(dir)), label);
+        assert.ok(appendSkillContract("p", findSkill("demo-skill", project)!).includes(fs.realpathSync(dir)), label);
       }
     } finally {
       for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
@@ -119,11 +124,12 @@ describe("skill pointer", () => {
   });
 
   it("rejects a skill name with unsafe characters", () => {
-    for (const skill of ["a b", "a`b", "", "x".repeat(101), 5]) {
+    for (const skill of ["a b`c", "a`b", "", " , ", "/", "x".repeat(101), 5]) {
       const r = validateRequest({ prompt: "p", skill });
       assert.equal(r.ok, false, String(skill));
     }
-    assert.equal(validateRequest({ prompt: "p", skill: "a:b-c_d.e" }).ok, true);
+    const r = validateRequest({ prompt: "p", skill: "a b" });
+    assert.deepEqual(r.ok && r.value.skills, ["a", "b"]);
   });
 });
 

@@ -104,7 +104,7 @@ pi install git:github.com/davdittrich/qwen-subagent
   Codex and agy start the server in the plugin directory. There, a call without
   `cwd` returns `invalid_request`.
 - The skill `qwen-subagent` tells the agent when and how to call `qwen_run`.
-  The slash commands work in Claude Code.
+  The slash commands work in Claude Code, Qwen Code and pi.
 - Plugin options exist only in Claude Code. In the other agents, set the
   `QWEN_SUBAGENT_<NAME>` variables before you start the agent. See
   [Configuration](#configuration).
@@ -252,13 +252,15 @@ whose `cwd` differs from the session's `cwd` returns `invalid_request`.
 
 - `digest` (boolean): the reply holds findings with `file:line` and no copied
   file text.
-- `skill` (string): the name of a Qwen skill, as `skill` or `plugin:skill`.
+- `skill` (string): one or more Qwen skills, as `skill` or `plugin:skill`,
+  separated by spaces or commas.
   `--safe-mode` turns off Qwen's own skill loading, so the server looks in
   `.qwen/skills` and `.agents/skills`, first in `cwd`, then in your home
-  directory (`QWEN_HOME` replaces `~/.qwen`). It puts the text of `SKILL.md` in
-  the prompt. If no folder has the skill, the call returns `invalid_request`
-  and its message starts with `SKILL_NOT_FOUND`. A skill can use the other files
-  in its folder only when the session can run shell commands. The name may use
+  directory (`QWEN_HOME` replaces `~/.qwen`). It puts the text of each
+  `SKILL.md` in the prompt, in your order. If a skill is in no folder, the call
+  returns `invalid_request`. Its message starts with `SKILL_NOT_FOUND` and names
+  every missing skill. A skill can use the other files
+  in its folder only when the session can run shell commands. A name may use
   letters, digits and `_ . : -`, up to 100 characters.
 - `json_schema` (object): the server checks the final reply message against
   the schema and returns the parsed value in `structured_output`. The reply
@@ -294,9 +296,9 @@ Claude Code adds the plugin name as a prefix to each plugin command.
 
 | Command | Action |
 | --- | --- |
-| `/qwen-subagent:qwen [--digest] <task>` | Run `qwen_run` with the default task type. No digest unless you pass `--digest`. |
-| `/qwen-subagent:qwen-search [--digest] <question>` | Run a `search` turn and keep every source URL. No digest unless you pass `--digest`. |
-| `/qwen-subagent:qwen-review [/skill] [--no-digest] <target>` | Run a `review` turn with a shell. Digest on unless you pass `--no-digest`. |
+| `/qwen-subagent:qwen [/skill ...] [--digest] <task>` | Run `qwen_run` with the default task type. No digest unless you pass `--digest`. |
+| `/qwen-subagent:qwen-search [/skill ...] [--digest] <question>` | Run a `search` turn and keep every source URL. No digest unless you pass `--digest`. |
+| `/qwen-subagent:qwen-review [/skill ...] [--no-digest] <target>` | Run a `review` turn with a shell. Digest on unless you pass `--no-digest`. |
 | `/qwen-subagent:qwen-models` | List the live model ids. |
 
 The three task commands also accept `--model <value>` and `--effort <level>`.
@@ -309,12 +311,25 @@ can run commands. It asks Qwen not to change the reviewed files. That is a
 request, not a lock. `allow_exec: false` turns the shell off. A direct
 `qwen_run` call with `task_type: "review"` stays read-only.
 
-The command can name a skill before the target, for example
-`/qwen-subagent:qwen-review /code-review src/acp.ts`. Claude passes only the
-name; the server loads the copy that Qwen would use. With no skill, the command
-asks for a critique that lists verified bugs and risks, each with `file:line`
-evidence. Set `REVIEW_SKILL` to name a default skill. See
-[Known limits](#known-limits-and-privacy).
+With no skill, the command asks for a critique that lists verified bugs and
+risks, each with `file:line` evidence. Set `REVIEW_SKILL` to name default
+skills. See [Known limits](#known-limits-and-privacy).
+
+### Skills in a command
+
+The task, search and review commands take any number of skills before the text,
+for example `/qwen-subagent:qwen-review /kaizen /good-code src/acp.ts`. Any
+skill that Qwen has will do. Qwen follows them in the order you typed. A skill
+typed before the command stays with the agent you type in.
+
+- Claude Code removes typed skills from a command's arguments. A hook of this
+  plugin, a small Node script that runs on each prompt, reads them from the
+  line you typed. If you turn hooks off, name the skills in words.
+- Qwen Code and pi pass the whole line to the command.
+- Codex and agy have no plugin commands. Name the skills in your request: "Let
+  Qwen review src/acp.ts with the skills kaizen and good-code."
+- End a directory target of one part with a slash, such as `/tmp/`. Without it,
+  the target reads as a skill.
 
 ### Examples
 
@@ -432,7 +447,7 @@ the environment of the server is fixed when it starts.
 | --- | --- | --- | --- |
 | `acp_cmd` | `QWEN_SUBAGENT_ACP_CMD` | the command in [Safety model](#safety-model) | JSON array: the command that starts the child |
 | `cancel_grace_ms` | `QWEN_SUBAGENT_CANCEL_GRACE_MS` | `5000` | wait for a cancelled turn before the child is retired |
-| `review_skill` | `QWEN_SUBAGENT_REVIEW_SKILL` | none | skill for `review` turns that pass none |
+| `review_skill` | `QWEN_SUBAGENT_REVIEW_SKILL` | none | skills for `review` turns that pass none, separated by spaces |
 | `log_file` | `QWEN_SUBAGENT_LOG_FILE` | none | path of a JSONL lifecycle log; no log when unset |
 | `allow_exec` | `QWEN_SUBAGENT_ALLOW_EXEC` | on | shell commands in read-write sessions; `true` or `1` keeps them on, any other value turns them off |
 

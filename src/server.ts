@@ -73,7 +73,7 @@ const tool = server.registerTool(
         .string()
         .optional()
         .describe(
-          "Name of a Qwen skill: a folder in .qwen/skills or .agents/skills, in cwd or the home directory. Review turns default to the REVIEW_SKILL setting. An unknown skill returns invalid_request.",
+          "One or more Qwen skills, separated by spaces, to follow in that order: folders in .qwen/skills or .agents/skills, in cwd or the home directory. Pass every skill the user names for Qwen. Review turns default to the REVIEW_SKILL setting. An unknown skill returns invalid_request.",
         ),
       json_schema: z
         .record(z.string(), z.unknown())
