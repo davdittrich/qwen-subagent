@@ -1,1 +1,1 @@
-{"$version":4,"model":{"generationConfig":{"maxRetries":0}}}
+{"$version":4,"security":{"folderTrust":{"enabled":true}},"model":{"generationConfig":{"maxRetries":0}}}

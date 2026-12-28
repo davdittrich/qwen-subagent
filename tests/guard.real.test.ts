@@ -1,11 +1,15 @@
 // The guard against a REAL `qwen --acp` child. The model is tests/mock-openai.mjs on 127.0.0.1: no key, no network,
 // no cost. The child gets a throwaway HOME and XDG tree and a scratch cwd. The argv under test is DEFAULT_ACP_CMD,
-// the one src/routing.ts ships, so removing a guard flag there makes these tests fail.
+// which src/routing.ts ships for every session without subagents (read-only, or folder trust off), so removing a guard
+// flag there makes these tests fail. AGENT_ACP_CMD, with the `agent` tool, is tested in agent.real.test.ts.
 // Client choice per scenario (what each one proves):
-//   read-only   approve-all client: only the argv stands between the write and the file.
-//   nested agent approve-all client: the tool is absent, so nothing runs even though the client would allow it.
-//   compound shells  reject-all client that records requests: a write must be ASKED, never run unasked.
-//   control     no guard flags, approve-all client, auto mode: the file appears, so the checks cannot pass vacuously.
+//   read-only, review   approve-all client: only the argv stands between the write and the file.
+//   read-write without folder trust, nested agent   approve-all client: the tool is absent, so no subagent writes even
+//                       though the client would allow it.
+//   read-write write_file   approve-all client: the write is asked, so the switch to default mode works.
+//   compound shells     reject-all client that records requests: a command must be ASKED, never run unasked.
+//   control             no guard flags, approve-all client, auto mode: the file appears, so the checks cannot pass
+//                       vacuously.
 // Skipped when `qwen` is not on PATH.
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
@@ -157,7 +161,7 @@ describe("real qwen --acp guard", { skip: !hasQwen ? "qwen is not on PATH" : fal
     }
   });
 
-  it("read-write: the nested agent is not offered, so no subagent writes even with an approve-all client", TEST_TIMEOUT, async () => {
+  it("read-write without folder trust: the nested agent is not offered, so no subagent writes even with an approve-all client", TEST_TIMEOUT, async () => {
     const w = await world({ cmd: routing.DEFAULT_ACP_CMD, answer: answerWith("allow_once"), mode: "default" });
     try {
       await w.turn("search");

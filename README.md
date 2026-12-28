@@ -159,7 +159,7 @@ did not take, the call fails with `protocol_error` and no prompt runs.
 This plugin has no OS sandbox. Two layers guard each session: the argument
 list of the child, and a permission policy in the server.
 
-The child starts with this command:
+A read-only session starts the child with this command:
 
 ```text
 qwen --acp --approval-mode plan --safe-mode --exclude-tools agent,exit_plan_mode,enter_plan_mode,ask_user_question
@@ -169,9 +169,26 @@ qwen --acp --approval-mode plan --safe-mode --exclude-tools agent,exit_plan_mode
   auto mode and runs writes without asking.
 - `--safe-mode` turns off project hooks, MCP servers from settings files and
   the memory extractor. Recorded probes show each one stays off.
-- `--exclude-tools` removes the nested `agent` tool, the two plan-mode tools
-  and `ask_user_question`. In one probe, a nested agent wrote a file in default
-  mode.
+- `--exclude-tools` removes the `agent` tool, the two plan-mode tools
+  and `ask_user_question`.
+
+A read-write session starts the same command without `agent` in that list, so
+Qwen can start subagents. The server keeps one child process. A call that needs
+the other command retires it, and the new child loads the session.
+
+Qwen lets a subagent in a trusted folder edit without asking, also outside
+`cwd`. So `qwen-settings.json` turns folder trust on, and
+`qwen-trusted-folders.json` is an empty list of trusted folders. The server
+always points Qwen at that list, so your own list does not apply. Then a
+subagent's edit and shell requests reach the server, and `cwd` and `deny_exec`
+hold for them too. Qwen itself denies the shell of a background subagent.
+
+If you set `QWEN_CODE_SYSTEM_SETTINGS_PATH` to your own file, that file must
+set `security.folderTrust.enabled` to `true`, as plain JSON. Otherwise Qwen
+starts without the `agent` tool.
+
+Because no folder is trusted, Qwen does not read the project's `.env` or
+`.qwen/settings.json`.
 
 The server answers every permission request by session mode:
 
@@ -180,6 +197,9 @@ The server answers every permission request by session mode:
   `toolCall.locations` resolves inside the session `cwd`. A path with `..`, a
   dangling symlink, or a request with no path fails that check.
 - A read-write session allows web fetch.
+- A read-write session with folder trust on allows the `agent` tool to start a
+  subagent. It rejects `isolation: "worktree"`, because Qwen would then run
+  `git worktree add` and the repository's checkout hook.
 - A read-write session allows `execute` unless the `allow_exec` setting is off
   or `deny_exec` is `true`. With `execute`, it also allows reads and searches
   outside the session `cwd`, so that a skill can read its own folder.
@@ -208,7 +228,7 @@ read-only commands such as `ls` without asking.
 
 The child inherits the server's environment, except keys that start with
 `CLAUDE_PLUGIN_`. An `ACP_CMD` override replaces the whole command, guard flags
-included. Keep `--approval-mode plan` in it.
+included, for both session modes. Keep `--approval-mode plan` in it.
 
 ## `thought_level`
 
@@ -418,7 +438,8 @@ reads `OPENAI_BASE_URL` and `OPENAI_MODEL`, and its own settings.
   the files that Qwen reads can steer it. Set `allow_exec` to `false` to turn
   the shell off.
 - `cron_create` and similar tools ask with kind `other`. The server rejects
-  that kind.
+  that kind, except for the `agent` tool as described in
+  [Safety model](#safety-model).
 - A 429 response surfaces after about 70 to 80 s. `qwen-settings.json` sets
   `maxRetries` to 0, so the 429 reaches the caller instead of a retry loop.
 - The server finds a skill by its folder name, not by the `name` field in
@@ -450,12 +471,15 @@ the environment of the server is fixed when it starts.
 
 The plugin sets `QWEN_CODE_SYSTEM_SETTINGS_PATH` to `qwen-settings.json` in
 the plugin directory. That file sets `$version` to 4, so that Qwen does not
-rewrite it. The server also sets `QWEN_SUBAGENT_DEPTH=1` for Qwen Code (see
+rewrite it, and turns folder trust on. The server sets
+`QWEN_CODE_TRUSTED_FOLDERS_PATH` to `qwen-trusted-folders.json` there. The
+server also sets `QWEN_SUBAGENT_DEPTH=1` for Qwen Code (see
 [Install](#install)).
 
 ## Tested versions
 
-Qwen Code 0.29.4. The server enforces only ACP protocol version 1.
+Qwen Code 0.29.4. Subagents in a read-write session were tested with 0.32.0;
+use 0.32 or later for them. The server enforces only ACP protocol version 1.
 
 ## Development
 

@@ -29,6 +29,7 @@ import {
   readSetting,
   findSkill,
   resolveSkills,
+  folderTrustOn,
   type Skill,
   type QwenRunError,
   type QwenRunSuccess,
@@ -52,6 +53,10 @@ const MAX_TOOL_CALLS = 1000;
 const CLOSING_WAIT_MS = 3000;
 const SHUTTING_DOWN = "Server is shutting down.";
 const AUTH_PENDING = Symbol("auth_pending");
+
+// The plugin sets the variable; the fallback is the file next to dist/.
+const systemSettingsPath = (): string =>
+  process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH ?? path.join(__dirname, "..", "qwen-settings.json");
 
 export async function raceAbort<T>(signal: AbortSignal, promise: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -134,7 +139,8 @@ interface ActiveTurnState {
   usage: Record<string, unknown> | null;
   // Index in responseChunks where the text after the last tool_call starts: the final message (Qwen chunks have no messageId).
   finalFrom: number;
-  policy: { sessionMode: SessionMode; allowExec: boolean; denyExec: boolean };
+  // subagents: this turn may start subagents (read-write with folder trust on).
+  policy: { sessionMode: SessionMode; allowExec: boolean; denyExec: boolean; subagents: boolean };
   onProgress?: (info: ProgressInfo) => void;
   onOverflow: () => void;
 }
@@ -171,6 +177,7 @@ class ProtocolVersionError extends Error {
 
 class ChildConn {
   readonly child: ChildProcessWithoutNullStreams;
+  readonly cmdKey: string;
   readonly pid: number | undefined;
   readonly readyPromise: Promise<void>;
   readonly closedPromise: Promise<void>;
@@ -203,6 +210,7 @@ class ChildConn {
     onProtocolFatal: (conn: ChildConn, reason: string) => void,
     onUnexpectedExit: (conn: ChildConn) => void,
   ) {
+    this.cmdKey = JSON.stringify(cmd);
     this.onProtocolFatal = onProtocolFatal;
     this.onUnexpectedExit = onUnexpectedExit;
 
@@ -223,9 +231,9 @@ class ChildConn {
           Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_PLUGIN_")),
         ),
         // maxRetries 0: a 429 surfaces as JSON-RPC code 429 instead of a retry for ever (qw-s3a-429-sysenv.ndjson).
-        // The plugin sets the variable; the fallback is the file next to dist/.
-        QWEN_CODE_SYSTEM_SETTINGS_PATH:
-          process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH ?? path.join(__dirname, "..", "qwen-settings.json"),
+        QWEN_CODE_SYSTEM_SETTINGS_PATH: systemSettingsPath(),
+        // An empty list, always: a folder that the user trusts would let subagents edit without asking.
+        QWEN_CODE_TRUSTED_FOLDERS_PATH: path.join(__dirname, "..", "qwen-trusted-folders.json"),
         // A server that this child starts, directly or through another agent, hides its tool.
         QWEN_SUBAGENT_DEPTH: "1",
       },
@@ -511,21 +519,24 @@ class ChildConn {
     const p = (params && typeof params === "object" ? params : {}) as {
       sessionId?: unknown;
       options?: unknown;
-      toolCall?: { kind?: unknown; locations?: unknown; _meta?: { toolName?: unknown } };
+      toolCall?: { kind?: unknown; locations?: unknown; rawInput?: { isolation?: unknown }; _meta?: { toolName?: unknown } };
     };
     const options = (Array.isArray(p.options) ? p.options : []).filter(
       (o): o is PermissionOption =>
         typeof o?.optionId === "string" && typeof o?.kind === "string",
     );
     const turn = typeof p.sessionId === "string" ? this.activeTurns.get(p.sessionId) : undefined;
+    const toolName = p.toolCall?._meta?.toolName;
+    const input = p.toolCall?.rawInput;
     const policy = {
       ...(turn?.policy ?? { sessionMode: "read-only" as const, allowExec: false, denyExec: true }),
+      // Not with isolation: "worktree": Qwen runs `git worktree add`, and with it the repository's checkout hook.
+      agentCall: turn?.policy.subagents === true && toolName === "agent" && input != null && input.isolation === undefined,
       editInside: turn !== undefined && editInsideCwd(p.toolCall?.locations, turn.cwd),
     };
     const kind = typeof p.toolCall?.kind === "string" ? p.toolCall.kind : "";
     const outcome = permissionDecision(kind, options, policy);
     const allowed = outcome.outcome === "selected" && options.some((o) => o.optionId === outcome.optionId && o.kind === "allow_once");
-    const toolName = p.toolCall?._meta?.toolName;
     // Never the title: for a shell request it holds the command.
     if (!allowed) turn?.refused.add(typeof toolName === "string" ? toolName : kind || "unknown");
     return outcome;
@@ -738,7 +749,20 @@ export class AcpRunner {
     return this.sessions.has(sessionId) ? sessionId : null;
   }
 
+  // One live child. A child with another argv is retired for good: loaded back into it, a session would lose the
+  // turns made elsewhere. A retired child finishes its running turns first.
+  private retireOtherArgv(cmd: string[]): void {
+    const active = this.activeChild;
+    if (!active || active.cmdKey === JSON.stringify(cmd)) return;
+    this.retireConn(active);
+    if (active.activeCount === 0) {
+      this.logEvent("kill", { pid: active.pid ?? null });
+      active.kill(1000);
+    }
+  }
+
   private acquireChild(cmd: string[]): ChildConn {
+    this.retireOtherArgv(cmd);
     const active = this.activeChild;
     if (active && !active.closing && !active.retired) return active;
     const conn = new ChildConn(
@@ -940,7 +964,14 @@ export class AcpRunner {
       this.makeError(code, message, this.getSessionIdForError(req.sessionId), null, startTime);
 
     const cached = req.sessionId ? this.sessions.get(req.sessionId) : undefined;
-    const cmdParsed = parseAcpCmd(readSetting("ACP_CMD"));
+    const mode = sessionMode({
+      readOnly: req.readOnly,
+      taskTypeExplicit: req.taskTypeExplicit,
+      storedMode: cached?.mode ?? null,
+      coldLoad: req.sessionId !== undefined && !cached,
+    });
+    const subagents = mode === "read-write" && folderTrustOn(systemSettingsPath());
+    const cmdParsed = parseAcpCmd(readSetting("ACP_CMD"), subagents);
     if (!cmdParsed.ok) return fail("protocol_error", cmdParsed.message);
 
     if (cached && req.cwdExplicit !== undefined && req.cwdExplicit !== cached.cwd) {
@@ -1043,6 +1074,8 @@ export class AcpRunner {
     };
 
     try {
+      // Before the wait below, so that it also covers a child that this call retires.
+      this.retireOtherArgv(cmdParsed.cmd);
       // Wait for closing prior connection before session/load
       if (cached?.conn && cached.conn.closing) {
         waitingOnPreReadyAbort = true;
@@ -1217,13 +1250,6 @@ export class AcpRunner {
         thoughtMode = cached ? "cached_followup" : "cold_load";
       }
 
-      const mode = sessionMode({
-        readOnly: req.readOnly,
-        taskTypeExplicit: req.taskTypeExplicit,
-        storedMode: cached?.mode ?? null,
-        coldLoad: req.sessionId !== undefined && !cached,
-      });
-
       const modelRes =
         modelPick.direct !== undefined
           ? { ok: true as const, model: modelPick.direct }
@@ -1280,7 +1306,7 @@ export class AcpRunner {
         toolCallsCount: 0,
         usage: null,
         finalFrom: 0,
-        policy: { sessionMode: mode, allowExec: allowExec(), denyExec: req.denyExec },
+        policy: { sessionMode: mode, allowExec: allowExec(), denyExec: req.denyExec, subagents },
         onProgress: opts.onProgress,
         onOverflow: () => {
           replyOverflowed = true;

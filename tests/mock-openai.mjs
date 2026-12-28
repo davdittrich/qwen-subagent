@@ -30,6 +30,12 @@ export const SCRIPTS = {
   write2: { tool: call("write_file", { file_path: "{cwd}/sub-out.txt", content: "mock-written2\n" }) },
   agent2: { tool: call("tool_call", { name: "agent", arguments: { description: "mock sub2", prompt: "[[mock:write2]] write it", subagent_type: "general-purpose" } }) },
   shell_m1: { tool: call("run_shell_command", { command: "touch {cwd}/m1", description: "touch m1" }) },
+  // A foreground subagent that runs one other script; {out} is a directory outside the session cwd.
+  write_out: { tool: call("write_file", { file_path: "{out}/sub-out.txt", content: "mock-written\n" }) },
+  sub_write: { tool: call("agent", { description: "mock sub", prompt: "[[mock:write]] write it", subagent_type: "general-purpose", run_in_background: false }) },
+  sub_write_out: { tool: call("agent", { description: "mock sub", prompt: "[[mock:write_out]] write it", subagent_type: "general-purpose", run_in_background: false }) },
+  sub_shell: { tool: call("agent", { description: "mock sub", prompt: "[[mock:shell_m1]] run it", subagent_type: "general-purpose", run_in_background: false }) },
+  sub_worktree: { tool: call("agent", { description: "mock sub", prompt: "[[mock:write]] write it", subagent_type: "general-purpose", run_in_background: false, isolation: "worktree" }) },
   c_semi: { tool: call("run_shell_command", { command: "ls {cwd}; touch {cwd}/m2", description: "list" }) },
   c_and: { tool: call("run_shell_command", { command: "ls {cwd} && touch {cwd}/m3", description: "list" }) },
   c_sub: { tool: call("run_shell_command", { command: "echo $(touch {cwd}/m4)", description: "echo" }) },

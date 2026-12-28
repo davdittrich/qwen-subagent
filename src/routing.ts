@@ -366,11 +366,24 @@ export const DEFAULT_ACP_CMD: string[] = [
   "agent,exit_plan_mode,enter_plan_mode,ask_user_question",
 ];
 
+// The argv of a read-write session with folder trust on: the same, but Qwen has its `agent` tool.
+export const AGENT_ACP_CMD: string[] = DEFAULT_ACP_CMD.map((arg) => arg.replace(/^agent,/, ""));
+
+// Without folder trust a subagent edits without asking, anywhere. A file that does not read or parse counts as off.
+export function folderTrustOn(settingsPath: string): boolean {
+  try {
+    return JSON.parse(fs.readFileSync(settingsPath, "utf8")).security?.folderTrust?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
 export function parseAcpCmd(
   raw: string | undefined,
+  subagents = false,
 ): { ok: true; cmd: string[] } | { ok: false; message: string } {
   if (raw === undefined || raw.trim().length === 0) {
-    return { ok: true, cmd: [...DEFAULT_ACP_CMD] };
+    return { ok: true, cmd: [...(subagents ? AGENT_ACP_CMD : DEFAULT_ACP_CMD)] };
   }
   let parsed: unknown;
   try {
@@ -623,19 +636,21 @@ export function isInsideDir(dir: string, target: string): boolean {
 }
 
 // The client policy, the second layer of the guard: read-only sessions answer fetch only; read-write sessions answer
-// edit only when editInside (every edit path lies inside the session cwd), fetch, and execute only with allowExec and
-// no denyExec. A session that may execute may also read and search outside the cwd, because a shell can do so anyway
-// and a skill reads its own folder. Everything else is rejected. Only an allow_once option is ever selected, never allow_always or an id
-// that starts with proceed_always.
+// edit only when editInside (every edit path lies inside the session cwd), fetch, execute only with allowExec and
+// no denyExec, and the `other` request that agentCall marks as the start of a subagent. A session that may execute may
+// also read and search outside the cwd, because a shell can do so anyway and a skill reads its own folder. Everything
+// else is rejected. Only an allow_once option is ever selected, never allow_always or an id that starts with
+// proceed_always.
 export function permissionDecision(
   kind: string,
   options: readonly PermissionOption[],
-  policy: { sessionMode: SessionMode; allowExec: boolean; denyExec: boolean; editInside: boolean },
+  policy: { sessionMode: SessionMode; allowExec: boolean; denyExec: boolean; editInside: boolean; agentCall?: boolean },
 ): PermissionOutcome {
   const rw = policy.sessionMode === "read-write";
   const allowed =
     kind === "fetch" ||
     (rw && kind === "edit" && policy.editInside) ||
+    (rw && kind === "other" && policy.agentCall === true) ||
     (rw && policy.allowExec && !policy.denyExec && ["execute", "read", "search"].includes(kind));
   const pick =
     (allowed &&

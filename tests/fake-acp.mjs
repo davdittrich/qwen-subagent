@@ -483,7 +483,7 @@ rl.on("line", async (line) => {
   }
 
   // [PERM_TOOL:<name> <json rawInput>]: ask as an MCP tool does (kind "other", no locations) and report the outcome.
-  const mcp = promptText.match(/\[PERM_TOOL:(\S+) (\{.*\})\]/);
+  const mcp = promptText.match(/\[PERM_TOOL:(\S+) (\{.*\}|null)\]/);
   if (mcp) {
     const res = await sendInboundRequest("session/request_permission", {
       sessionId: sid,
@@ -552,8 +552,14 @@ rl.on("line", async (line) => {
     } catch {
       // stays null
     }
+    let trusted = null;
+    try {
+      trusted = JSON.parse(fs.readFileSync(env.QWEN_CODE_TRUSTED_FOLDERS_PATH, "utf8"));
+    } catch {
+      // stays null
+    }
     chunk(
-      `env=${JSON.stringify({ root: env.CLAUDE_PLUGIN_ROOT ?? null, data: env.CLAUDE_PLUGIN_DATA ?? null, marker: env.CHILD_ENV_MARKER ?? null, depth: env.QWEN_SUBAGENT_DEPTH ?? null, path: env.PATH ?? null, settingsPath, settings })}\n`,
+      `env=${JSON.stringify({ trusted, root: env.CLAUDE_PLUGIN_ROOT ?? null, data: env.CLAUDE_PLUGIN_DATA ?? null, marker: env.CHILD_ENV_MARKER ?? null, depth: env.QWEN_SUBAGENT_DEPTH ?? null, path: env.PATH ?? null, settingsPath, settings })}\n`,
     );
   }
 
